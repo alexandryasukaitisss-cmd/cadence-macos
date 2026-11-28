@@ -225,6 +225,7 @@ private struct MiniPlayerView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Закрыть мини-плеер")
             .help("Закрыть мини-плеер")
         }
         .padding(12)

@@ -203,7 +203,7 @@ private struct AboutSettingsView: View {
     @EnvironmentObject private var model: AppModel
 
     private var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.2.3"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.2.4"
     }
 
     var body: some View {
