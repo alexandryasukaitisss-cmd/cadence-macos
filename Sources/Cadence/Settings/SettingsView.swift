@@ -50,6 +50,7 @@ private struct GeneralSettingsView: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
+                        .accessibilityLabel("Боковое меню")
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Боковое меню")
@@ -202,7 +203,7 @@ private struct AboutSettingsView: View {
     @EnvironmentObject private var model: AppModel
 
     private var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.2.1"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.2.3"
     }
 
     var body: some View {

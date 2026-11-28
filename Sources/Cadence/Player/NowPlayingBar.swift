@@ -173,7 +173,7 @@ struct NowPlayingBar: View {
                 Text(snapshot.position.musicDurationText)
                     .font(.system(size: 9.5, weight: .medium)).monospacedDigit()
                     .foregroundStyle(.tertiary)
-                    .frame(width: 36, alignment: .trailing)
+                    .frame(width: 44, alignment: .trailing)
 
                 Slider(
                     value: $seekValue,
@@ -192,7 +192,7 @@ struct NowPlayingBar: View {
                 Text(snapshot.duration.musicDurationText)
                     .font(.system(size: 9.5, weight: .medium)).monospacedDigit()
                     .foregroundStyle(.tertiary)
-                    .frame(width: 38, alignment: .leading)
+                    .frame(width: 46, alignment: .leading)
             }
         }
     }

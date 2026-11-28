@@ -132,6 +132,7 @@ private struct AppTitleBar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Настройки")
                 .help("Настройки (⌘,)")
             }
         }
@@ -196,7 +197,7 @@ private struct SourceSwitcher: View {
             }
             .foregroundStyle(selected ? Color.white : Color.secondary)
             .frame(maxWidth: .infinity)
-            .frame(height: 26)
+            .frame(height: 28)
             .background {
                 if selected {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
