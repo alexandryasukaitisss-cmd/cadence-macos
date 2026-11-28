@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import CadenceCore
 import SwiftUI
 
 public struct CommitUpdateInfo: Equatable, Sendable {
@@ -356,58 +357,13 @@ public final class GitHubCommitUpdater: ObservableObject {
         let scriptURL = stagingDir.appendingPathComponent("apply_update.sh")
         let backupPath = targetApp.path + ".previous-\(pid)"
 
-        let script = """
-        #!/bin/sh
-        OLD_PID="\(pid)"
-        NEW_APP=\(Self.shellQuote(extractedApp.path))
-        TARGET_APP=\(Self.shellQuote(targetApp.path))
-        BACKUP_APP=\(Self.shellQuote(backupPath))
-        STAGING_DIR=\(Self.shellQuote(stagingDir.path))
-
-        i=0
-        while kill -0 "$OLD_PID" 2>/dev/null && [ "$i" -lt 40 ]; do
-          sleep 0.1
-          i=$((i + 1))
-        done
-        if kill -0 "$OLD_PID" 2>/dev/null; then
-          kill -TERM "$OLD_PID" 2>/dev/null || true
-          j=0
-          while kill -0 "$OLD_PID" 2>/dev/null && [ "$j" -lt 20 ]; do
-            sleep 0.1
-            j=$((j + 1))
-          done
-        fi
-        if kill -0 "$OLD_PID" 2>/dev/null; then
-          kill -KILL "$OLD_PID" 2>/dev/null || true
-          sleep 0.2
-        fi
-
-        rm -rf "$BACKUP_APP" || exit 1
-        if [ -d "$TARGET_APP" ]; then
-          mv "$TARGET_APP" "$BACKUP_APP" || exit 1
-        fi
-
-        if /usr/bin/ditto "$NEW_APP" "$TARGET_APP"; then
-          /usr/bin/xattr -cr "$TARGET_APP" >/dev/null 2>&1 || /usr/bin/xattr -dr com.apple.quarantine "$TARGET_APP" >/dev/null 2>&1 || true
-          if /usr/bin/open -n "$TARGET_APP" || /usr/bin/open "$TARGET_APP"; then
-            rm -rf "$BACKUP_APP"
-            rm -rf "$STAGING_DIR"
-          else
-            rm -rf "$TARGET_APP" || exit 1
-            if [ -d "$BACKUP_APP" ]; then
-              mv "$BACKUP_APP" "$TARGET_APP" && /usr/bin/open "$TARGET_APP"
-            fi
-            exit 1
-          fi
-        else
-          # ditto can leave a partial bundle behind; moving the backup onto that path would nest it.
-          rm -rf "$TARGET_APP" || exit 1
-          if [ -d "$BACKUP_APP" ]; then
-            mv "$BACKUP_APP" "$TARGET_APP" && /usr/bin/open "$TARGET_APP"
-          fi
-          exit 1
-        fi
-        """
+        let script = UpdateSwapScript.make(
+            oldPID: pid,
+            newApp: extractedApp.path,
+            targetApp: targetApp.path,
+            backupApp: backupPath,
+            stagingDir: stagingDir.path
+        )
         try script.write(to: scriptURL, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
 
@@ -419,6 +375,7 @@ public final class GitHubCommitUpdater: ObservableObject {
         launcher.standardError = FileHandle.nullDevice
         try launcher.run()
     }
+
 
     private static func shellQuote(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
