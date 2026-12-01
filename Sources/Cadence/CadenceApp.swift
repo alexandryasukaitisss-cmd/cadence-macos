@@ -152,6 +152,11 @@ struct CadenceCommands: Commands {
 
             Divider()
 
+            Button(L("Сторона А на N минут", "Side A for N Minutes")) {
+                model.selectSource(.music)
+                model.selectMusic(.sideA)
+            }
+            .keyboardShortcut("3", modifiers: .command)
             Button(L("Песни", "Songs")) { model.selectMusic(.songs) }
             Button(L("Альбомы", "Albums")) { model.selectMusic(.albums) }
             Button(L("Исполнители", "Artists")) { model.selectMusic(.artists) }

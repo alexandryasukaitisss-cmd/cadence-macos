@@ -6,6 +6,7 @@ import SwiftUI
 
 enum MusicDestination: Hashable {
     case home
+    case sideA
     case songs
     case albums
     case artists

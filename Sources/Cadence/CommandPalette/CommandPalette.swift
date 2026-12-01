@@ -339,6 +339,18 @@ struct CommandPaletteOverlay: View {
                 action: { model.selectSource(.podcasts) }
             ),
             PaletteCommand(
+                id: "side-a",
+                title: L("Сторона А на N минут", "Side A for N Minutes"),
+                subtitle: L("Подборка целых треков точно до выхода", "Exact whole-track sequence before leaving"),
+                icon: "timer",
+                shortcut: "⌘3",
+                accent: Theme.musicAccent,
+                action: {
+                    model.selectSource(.music)
+                    model.selectMusic(.sideA)
+                }
+            ),
+            PaletteCommand(
                 id: "songs",
                 title: L("Все песни", "All Songs"),
                 subtitle: model.library.map { RU.tracks($0.songs.count) } ?? L("Медиатека", "Library"),

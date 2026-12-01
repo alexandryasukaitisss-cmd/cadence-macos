@@ -99,6 +99,7 @@ private struct MusicSidebar: View {
             List(selection: selection) {
                 Section {
                     sidebarRow(.home, title: L("Обзор", "Overview"), icon: "home")
+                    sidebarRow(.sideA, title: L("Сторона А", "Side A"), icon: "timer")
                     sidebarRow(.songs, title: L("Песни", "Songs"), icon: "music.note.list", count: model.library?.songs.count)
                     sidebarRow(.albums, title: L("Альбомы", "Albums"), icon: "square.stack", count: model.library?.albums.count)
                     sidebarRow(.artists, title: L("Исполнители", "Artists"), icon: "person.2", count: model.library?.artists.count)
@@ -305,6 +306,8 @@ private struct MusicContentRouter: View {
                 switch model.musicDestination {
                 case .home:
                     MusicHomeView()
+                case .sideA:
+                    SideAView()
                 case .songs:
                     MusicSongsView()
                 case .albums:
