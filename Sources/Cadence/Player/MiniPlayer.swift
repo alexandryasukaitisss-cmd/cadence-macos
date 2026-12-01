@@ -82,6 +82,7 @@ final class MiniPlayerWindowController: NSObject {
 private struct MiniPlayerView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var playback: PlaybackCoordinator
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.system.rawValue
 
     var body: some View {
         VStack(spacing: 0) {
@@ -91,6 +92,7 @@ private struct MiniPlayerView: View {
                 empty
             }
         }
+        .id(appLanguageRaw)
         .frame(width: 386, height: 118)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
@@ -140,7 +142,7 @@ private struct MiniPlayerView: View {
                 Spacer(minLength: 4)
 
                 HStack(spacing: 6) {
-                    IconButton(systemName: "backward.fill", help: "Предыдущий", size: 24) {
+                    IconButton(systemName: "backward.fill", help: L("Предыдущий", "Previous"), size: 24) {
                         playback.previous()
                     }
                     Button {
@@ -153,8 +155,8 @@ private struct MiniPlayerView: View {
                             .background(snapshot.source.accent, in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(snapshot.isPlaying ? "Пауза" : "Играть")
-                    IconButton(systemName: "forward.fill", help: "Следующий", size: 24) {
+                    .accessibilityLabel(snapshot.isPlaying ? L("Пауза", "Pause") : L("Играть", "Play"))
+                    IconButton(systemName: "forward.fill", help: L("Следующий", "Next"), size: 24) {
                         playback.next()
                     }
                 }
@@ -188,8 +190,8 @@ private struct MiniPlayerView: View {
             }
             .buttonStyle(.plain)
             .padding(6)
-            .accessibilityLabel("Закрыть мини-плеер")
-            .help("Закрыть мини-плеер")
+            .accessibilityLabel(L("Закрыть мини-плеер", "Close Mini Player"))
+            .help(L("Закрыть мини-плеер", "Close Mini Player"))
         }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
@@ -207,9 +209,9 @@ private struct MiniPlayerView: View {
                 .frame(width: 68, height: 68)
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
-                Text("Ничего не играет")
+                Text(L("Ничего не играет", "Nothing playing"))
                     .font(.system(size: 12.5, weight: .semibold))
-                Text("Выберите трек или подкаст в Cadence")
+                Text(L("Выберите трек или подкаст в Cadence", "Pick a track or podcast in Cadence"))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -225,8 +227,8 @@ private struct MiniPlayerView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Закрыть мини-плеер")
-            .help("Закрыть мини-плеер")
+            .accessibilityLabel(L("Закрыть мини-плеер", "Close Mini Player"))
+            .help(L("Закрыть мини-плеер", "Close Mini Player"))
         }
         .padding(12)
     }

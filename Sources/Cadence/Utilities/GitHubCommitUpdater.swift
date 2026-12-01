@@ -408,6 +408,7 @@ public final class GitHubCommitUpdater: ObservableObject {
 
 public struct CommitUpdateRowView: View {
     @ObservedObject var updater: GitHubCommitUpdater
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.system.rawValue
 
     public init(updater: GitHubCommitUpdater) {
         self.updater = updater
@@ -417,60 +418,64 @@ public struct CommitUpdateRowView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Версия \(updater.localVersion) · коммит \(updater.localShortSHA)")
+                    Text(L(
+                        "Версия \(updater.localVersion) · коммит \(updater.localShortSHA)",
+                        "Version \(updater.localVersion) · commit \(updater.localShortSHA)"
+                    ))
                         .font(.callout)
                     statusSubtitle
                 }
                 Spacer()
                 if let candidate = updater.availableUpdate {
-                    Button("Обновить до \(candidate.shortSHA)") {
+                    Button(L("Обновить до \(candidate.shortSHA)", "Update to \(candidate.shortSHA)")) {
                         updater.installAvailableUpdate()
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .disabled(updater.isBusy)
                 } else {
-                    Button("Проверить обновления") {
+                    Button(L("Проверить обновления", "Check for Updates")) {
                         updater.checkForUpdates(manual: true)
                     }
                     .controlSize(.small)
                     .disabled(updater.isBusy)
                 }
             }
-            Toggle("Автоматически проверять коммиты на GitHub", isOn: Binding(
+            Toggle(L("Автоматически проверять коммиты на GitHub", "Automatically check commits on GitHub"), isOn: Binding(
                 get: { updater.autoCheckEnabled },
                 set: { updater.autoCheckEnabled = $0 }
             ))
             .font(.caption)
         }
+        .id(appLanguageRaw)
     }
 
     @ViewBuilder
     private var statusSubtitle: some View {
         switch updater.state {
         case .idle:
-            Text("Проверяет последний коммит ветки main на GitHub.")
+            Text(L("Проверяет последний коммит ветки main на GitHub.", "Checks the latest main branch commit on GitHub."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         case .checking:
             HStack(spacing: 5) {
                 ProgressView().controlSize(.mini)
-                Text("Проверяем последний коммит на GitHub…")
+                Text(L("Проверяем последний коммит на GitHub…", "Checking latest commit on GitHub…"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         case .upToDate(let sha):
-            Text("Установлена актуальная сборка (\(sha)).")
+            Text(L("Установлена актуальная сборка (\(sha)).", "Up to date (\(sha))."))
                 .font(.caption)
                 .foregroundStyle(.green)
         case .buildPending(let sha):
-            Text("Коммит \(sha) собирается в GitHub Actions — попробуйте через минуту.")
+            Text(L("Коммит \(sha) собирается в GitHub Actions — попробуйте через минуту.", "Commit \(sha) is building in GitHub Actions — try again in a minute."))
                 .font(.caption)
                 .foregroundStyle(.orange)
         case .available(let info):
             Text(info.commitTitle.isEmpty
-                ? "Доступен новый коммит \(info.shortSHA)."
-                : "Новый коммит \(info.shortSHA): \(info.commitTitle)")
+                ? L("Доступен новый коммит \(info.shortSHA).", "New commit \(info.shortSHA) available.")
+                : L("Новый коммит \(info.shortSHA): \(info.commitTitle)", "New commit \(info.shortSHA): \(info.commitTitle)"))
                 .font(.caption)
                 .foregroundStyle(.blue)
                 .lineLimit(2)

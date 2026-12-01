@@ -97,73 +97,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct CadenceCommands: Commands {
     @ObservedObject var model: AppModel
     @ObservedObject var updater: GitHubCommitUpdater
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.system.rawValue
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {}
         CommandGroup(after: .appInfo) {
             if let candidate = updater.availableUpdate {
-                Button("Обновить до коммита \(candidate.shortSHA)…") {
+                Button(L("Обновить до коммита \(candidate.shortSHA)…", "Update to Commit \(candidate.shortSHA)…")) {
                     updater.installAvailableUpdate()
                 }
             } else {
-                Button("Проверить обновления…") {
+                Button(L("Проверить обновления…", "Check for Updates…")) {
                     updater.checkForUpdates(manual: true)
                     model.openSettings()
                 }
             }
         }
 
-        CommandMenu("Воспроизведение") {
-            Button(model.playback.snapshot?.isPlaying == true ? "Пауза" : "Играть") {
+        CommandMenu(L("Воспроизведение", "Playback")) {
+            Button(model.playback.snapshot?.isPlaying == true ? L("Пауза", "Pause") : L("Играть", "Play")) {
                 model.togglePlayPause()
             }
             .keyboardShortcut("p", modifiers: [.command, .shift])
 
-            Button("Следующий трек") { model.nextTrack() }
+            Button(L("Следующий трек", "Next Track")) { model.nextTrack() }
                 .keyboardShortcut(.rightArrow, modifiers: .command)
-            Button("Предыдущий трек") { model.previousTrack() }
+            Button(L("Предыдущий трек", "Previous Track")) { model.previousTrack() }
                 .keyboardShortcut(.leftArrow, modifiers: .command)
 
             Divider()
 
-            Button(model.showMiniPlayer ? "Скрыть мини-плеер" : "Показать мини-плеер") {
+            Button(model.showMiniPlayer ? L("Скрыть мини-плеер", "Hide Mini Player") : L("Показать мини-плеер", "Show Mini Player")) {
                 model.toggleMiniPlayer()
             }
             .keyboardShortcut("m", modifiers: [.command, .shift])
 
-            Button("Показать текущий трек в Music") {
+            Button(L("Показать текущий трек в Music", "Reveal Current Track in Music")) {
                 model.playback.revealCurrentInMusic()
             }
         }
 
-        CommandMenu("Переход") {
+        CommandMenu(L("Переход", "Navigate")) {
             Button("Music") { model.selectSource(.music) }
                 .keyboardShortcut("1", modifiers: .command)
-            Button("Подкасты") { model.selectSource(.podcasts) }
+            Button(L("Подкасты", "Podcasts")) { model.selectSource(.podcasts) }
                 .keyboardShortcut("2", modifiers: .command)
 
             Divider()
 
-            Button("Поиск в медиатеке") { model.focusSearch() }
+            Button(L("Поиск в медиатеке", "Search Library")) { model.focusSearch() }
                 .keyboardShortcut("f", modifiers: .command)
-            Button("Командная палитра") { model.togglePalette() }
+            Button(L("Командная палитра", "Command Palette")) { model.togglePalette() }
                 .keyboardShortcut("k", modifiers: .command)
 
             Divider()
 
-            Button("Песни") { model.selectMusic(.songs) }
-            Button("Альбомы") { model.selectMusic(.albums) }
-            Button("Исполнители") { model.selectMusic(.artists) }
-            Button("Плейлисты") { model.selectMusic(.playlists) }
+            Button(L("Песни", "Songs")) { model.selectMusic(.songs) }
+            Button(L("Альбомы", "Albums")) { model.selectMusic(.albums) }
+            Button(L("Исполнители", "Artists")) { model.selectMusic(.artists) }
+            Button(L("Плейлисты", "Playlists")) { model.selectMusic(.playlists) }
 
             Divider()
 
-            Button(model.showSidebar ? "Скрыть боковое меню" : "Показать боковое меню") {
+            Button(model.showSidebar ? L("Скрыть боковое меню", "Hide Sidebar") : L("Показать боковое меню", "Show Sidebar")) {
                 model.toggleSidebar()
             }
             .keyboardShortcut("s", modifiers: [.command, .shift])
 
-            Button("Обновить медиатеку") {
+            Button(L("Обновить медиатеку", "Refresh Library")) {
                 Task { await model.refreshLibrary() }
             }
             .keyboardShortcut("r", modifiers: [.command, .shift])
@@ -176,6 +177,7 @@ private struct MenuBarPanel: View {
     @EnvironmentObject private var playback: PlaybackCoordinator
     @EnvironmentObject private var updater: GitHubCommitUpdater
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.system.rawValue
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -251,7 +253,7 @@ private struct MenuBarPanel: View {
                     Image(systemName: "pause.circle")
                         .font(.system(size: 18, weight: .light))
                         .foregroundStyle(.tertiary)
-                    Text("Ничего не играет")
+                    Text(L("Ничего не играет", "Nothing playing"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -259,27 +261,28 @@ private struct MenuBarPanel: View {
 
             Divider()
 
-            Button("Открыть Cadence") {
+            Button(L("Открыть Cadence", "Open Cadence")) {
                 openWindow(id: "main")
                 NSApp.activate(ignoringOtherApps: true)
                 NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
             }
-            Button(model.showMiniPlayer ? "Скрыть мини-плеер" : "Показать мини-плеер") {
+            Button(model.showMiniPlayer ? L("Скрыть мини-плеер", "Hide Mini Player") : L("Показать мини-плеер", "Show Mini Player")) {
                 model.toggleMiniPlayer()
             }
-            Button("Настройки…") {
+            Button(L("Настройки…", "Settings…")) {
                 model.openSettings()
             }
             if let candidate = updater.availableUpdate {
-                Button("Обновить до \(candidate.shortSHA)…") {
+                Button(L("Обновить до \(candidate.shortSHA)…", "Update to \(candidate.shortSHA)…")) {
                     updater.installAvailableUpdate()
                 }
             }
             Divider()
-            Button("Выйти из Cadence") {
+            Button(L("Выйти из Cadence", "Quit Cadence")) {
                 NSApp.terminate(nil)
             }
         }
+        .id(appLanguageRaw)
         .padding(12)
         .frame(width: 300)
     }

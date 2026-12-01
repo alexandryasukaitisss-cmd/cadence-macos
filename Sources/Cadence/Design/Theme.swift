@@ -54,7 +54,7 @@ enum PlaybackSource: String, Codable, Sendable {
     var title: String {
         switch self {
         case .music: return "Music"
-        case .podcasts: return "Подкасты"
+        case .podcasts: return L("Подкасты", "Podcasts")
         }
     }
 

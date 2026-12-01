@@ -4,42 +4,59 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.system.rawValue
 
     var body: some View {
         TabView {
             GeneralSettingsView()
-                .tabItem { Label("Общие", systemImage: "gearshape") }
+                .tabItem { Label(L("Общие", "General"), systemImage: "gearshape") }
             MusicSettingsView()
                 .tabItem { Label("Music", systemImage: "music.note") }
             PodcastSettingsView()
-                .tabItem { Label("Подкасты", systemImage: "mic") }
+                .tabItem { Label(L("Подкасты", "Podcasts"), systemImage: "mic") }
             AboutSettingsView()
-                .tabItem { Label("О Cadence", systemImage: "info.circle") }
+                .tabItem { Label(L("О Cadence", "About"), systemImage: "info.circle") }
         }
-        .frame(width: 580, height: 560)
+        .id(appLanguageRaw)
+        .frame(width: 580, height: 590)
     }
 }
 
 private struct GeneralSettingsView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var updater: GitHubCommitUpdater
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.system.rawValue
+
+    private var languageBinding: Binding<AppLanguage> {
+        Binding(
+            get: { AppLanguage(rawValue: appLanguageRaw) ?? .system },
+            set: { appLanguageRaw = $0.rawValue }
+        )
+    }
 
     var body: some View {
         Form {
-            Section("Обновления с GitHub") {
+            Section(L("Обновления с GitHub", "GitHub Updates")) {
                 CommitUpdateRowView(updater: updater)
             }
 
-            Section("Интерфейс") {
+            Section(L("Интерфейс", "Interface")) {
+                Picker(L("Язык интерфейса", "Language"), selection: languageBinding) {
+                    ForEach(AppLanguage.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.menu)
+
                 LabeledContent {
-                    Button(model.showMiniPlayer ? "Скрыть" : "Открыть") {
+                    Button(model.showMiniPlayer ? L("Скрыть", "Hide") : L("Открыть", "Open")) {
                         model.toggleMiniPlayer()
                     }
                     .controlSize(.small)
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Мини-плеер")
-                        Text("Плавающее окно поверх всех приложений.")
+                        Text(L("Мини-плеер", "Mini Player"))
+                        Text(L("Плавающее окно поверх всех приложений.", "Floating window above other apps."))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
@@ -50,24 +67,24 @@ private struct GeneralSettingsView: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .accessibilityLabel("Боковое меню")
+                        .accessibilityLabel(L("Боковое меню", "Sidebar"))
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Боковое меню")
-                        Text("Медиатека, плейлисты и разделы.")
+                        Text(L("Боковое меню", "Sidebar"))
+                        Text(L("Медиатека, плейлисты и разделы.", "Library, playlists, and sections."))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                 }
             }
 
-            Section("Горячие клавиши") {
-                shortcutRow("Командная палитра", "⌘K")
-                shortcutRow("Поиск в медиатеке", "⌘F")
-                shortcutRow("Music / Подкасты", "⌘1 / ⌘2")
-                shortcutRow("Играть или пауза", "⌘⇧P")
-                shortcutRow("Мини-плеер", "⌘⇧M")
-                shortcutRow("Обновить медиатеку", "⌘⇧R")
+            Section(L("Горячие клавиши", "Keyboard Shortcuts")) {
+                shortcutRow(L("Командная палитра", "Command Palette"), "⌘K")
+                shortcutRow(L("Поиск в медиатеке", "Search Library"), "⌘F")
+                shortcutRow(L("Music / Подкасты", "Music / Podcasts"), "⌘1 / ⌘2")
+                shortcutRow(L("Играть или пауза", "Play / Pause"), "⌘⇧P")
+                shortcutRow(L("Мини-плеер", "Mini Player"), "⌘⇧M")
+                shortcutRow(L("Обновить медиатеку", "Refresh Library"), "⌘⇧R")
             }
         }
         .formStyle(.grouped)
@@ -92,10 +109,10 @@ private struct MusicSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Медиатека") {
+            Section(L("Медиатека", "Library")) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Состояние")
+                        Text(L("Состояние", "Status"))
                         Text(statusText)
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
@@ -104,52 +121,58 @@ private struct MusicSettingsView: View {
                     if model.isRefreshingLibrary {
                         ProgressView().controlSize(.small)
                     } else if !model.musicAccessGranted {
-                        Button("Подключить") { model.connectMusic() }
+                        Button(L("Подключить", "Connect")) { model.connectMusic() }
                             .controlSize(.small)
                     } else {
-                        Button("Обновить") {
+                        Button(L("Обновить", "Refresh")) {
                             Task { await model.refreshLibrary() }
                         }
                         .controlSize(.small)
                     }
                 }
                 if let library = model.library {
-                    LabeledContent("Треки", value: "\(library.songs.count)")
+                    LabeledContent(L("Треки", "Tracks"), value: "\(library.songs.count)")
                         .monospacedDigit()
-                    LabeledContent("Альбомы", value: "\(library.albums.count)")
+                    LabeledContent(L("Альбомы", "Albums"), value: "\(library.albums.count)")
                         .monospacedDigit()
-                    LabeledContent("Исполнители", value: "\(library.artists.count)")
+                    LabeledContent(L("Исполнители", "Artists"), value: "\(library.artists.count)")
                         .monospacedDigit()
-                    LabeledContent("Плейлисты", value: "\(library.userPlaylists.count)")
+                    LabeledContent(L("Плейлисты", "Playlists"), value: "\(library.userPlaylists.count)")
                         .monospacedDigit()
                 }
             }
 
             Section {
-                LabeledContent("Музыка", value: "Наследуется из Music.app")
-                LabeledContent("Lossless", value: StreamingQuality.losslessEnabled ? "включён" : "выключен")
-                LabeledContent("Dolby Atmos", value: StreamingQuality.atmosDownloadsEnabled ? "включён" : "выключен")
-                Button("Открыть Music") { model.openMusicApp() }
+                LabeledContent(L("Музыка", "Music"), value: L("Наследуется из Music.app", "Inherited from Music.app"))
+                LabeledContent("Lossless", value: StreamingQuality.losslessEnabled ? L("включён", "enabled") : L("выключен", "disabled"))
+                LabeledContent("Dolby Atmos", value: StreamingQuality.atmosDownloadsEnabled ? L("включён", "enabled") : L("выключен", "disabled"))
+                Button(L("Открыть Music", "Open Music")) { model.openMusicApp() }
                     .controlSize(.small)
             } header: {
-                Text("Качество стриминга")
+                Text(L("Качество стриминга", "Streaming Quality"))
             } footer: {
-                Text("Профиль задаётся в Music → Настройки → Воспроизведение. При запуске Cadence показывает кэш; Music запускается скрыто по Play, «Подключить» или «Открыть Music».")
+                Text(L(
+                    "Профиль задаётся в Music → Настройки → Воспроизведение. При запуске Cadence показывает кэш; Music запускается скрыто по Play, «Подключить» или «Открыть Music».",
+                    "Quality is configured in Music → Settings → Playback. On launch Cadence shows the cache; Music starts hidden on Play, Connect, or Open Music."
+                ))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             Section {
-                LabeledContent("Регион каталога", value: model.catalogCountry.uppercased())
+                LabeledContent(L("Регион каталога", "Catalog Region"), value: model.catalogCountry.uppercased())
                 HStack {
-                    Button("Открыть Music") { model.openMusicApp() }
-                    Button("Настройки автоматизации") { model.openAutomationSettings() }
+                    Button(L("Открыть Music", "Open Music")) { model.openMusicApp() }
+                    Button(L("Настройки автоматизации", "Automation Settings")) { model.openAutomationSettings() }
                 }
                 .controlSize(.small)
             } header: {
                 Text("Music.app")
             } footer: {
-                Text("Cadence управляет Music через AppleScript. Доступ к медиатеке требует разрешения Automation; веб-каталог Apple Music в WKWebView не используется.")
+                Text(L(
+                    "Cadence управляет Music через AppleScript. Доступ к медиатеке требует разрешения Automation; веб-каталог Apple Music в WKWebView не используется.",
+                    "Cadence controls Music via AppleScript. Library access requires Automation permission; no WKWebView Apple Music catalog is used."
+                ))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -159,17 +182,18 @@ private struct MusicSettingsView: View {
 
     private var statusText: String {
         switch model.libraryStatus {
-        case .idle: return model.musicAccessGranted ? "Не подключено" : "Music не подключён"
-        case .loading: return "Читаем медиатеку…"
-        case .ready: return "Обновлено \(refreshedText)"
-        case .stale: return "Показан кэш · \(refreshedText)"
-        case .error: return model.libraryError ?? "Ошибка"
+        case .idle: return model.musicAccessGranted ? L("Не подключено", "Not connected") : L("Music не подключён", "Music not connected")
+        case .loading: return L("Читаем медиатеку…", "Reading library…")
+        case .ready: return L("Обновлено \(refreshedText)", "Updated \(refreshedText)")
+        case .stale: return L("Показан кэш · \(refreshedText)", "Showing cache · \(refreshedText)")
+        case .error: return model.libraryError ?? L("Ошибка", "Error")
         }
     }
 
     private var refreshedText: String {
         guard let date = model.lastLibraryRefresh else { return "—" }
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: AppLanguage.current.isRussian ? "ru_RU" : "en_US")
         formatter.dateStyle = .short
         formatter.timeStyle = .short
         formatter.doesRelativeDateFormatting = true
@@ -181,7 +205,7 @@ private struct PodcastSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Button("Открыть Apple Podcasts") {
+                Button(L("Открыть Apple Podcasts", "Open Apple Podcasts")) {
                     if let url = URL(string: "https://podcasts.apple.com/") {
                         NSWorkspace.shared.open(url)
                     }
@@ -190,7 +214,10 @@ private struct PodcastSettingsView: View {
             } header: {
                 Text("Apple Podcasts")
             } footer: {
-                Text("Cadence не встраивает веб-плеер и не принимает данные аккаунта Apple. Кнопка открывает официальный каталог в браузере по умолчанию. Встроенный плеер и синхронизация подписок появятся после отдельной проверки сценария входа.")
+                Text(L(
+                    "Cadence не встраивает веб-плеер и не принимает данные аккаунта Apple. Кнопка открывает официальный каталог в браузере по умолчанию. Встроенный плеер и синхронизация подписок появятся после отдельной проверки сценария входа.",
+                    "Cadence does not embed a web player or collect Apple Account credentials. The button opens the official catalog in your default browser."
+                ))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -203,7 +230,7 @@ private struct AboutSettingsView: View {
     @EnvironmentObject private var model: AppModel
 
     private var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.2.5"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.2.6"
     }
 
     var body: some View {
@@ -224,21 +251,24 @@ private struct AboutSettingsView: View {
             .frame(width: 64, height: 64)
             .padding(.top, 12)
 
-            Text("Версия \(appVersion) · нативная медиатека Apple Music")
+            Text(L("Версия \(appVersion) · нативная медиатека Apple Music", "Version \(appVersion) · native Apple Music library"))
                 .font(.system(size: 11.5, weight: .medium)).monospacedDigit()
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 8) {
-                aboutRow("music.note", "Music играет через Music.app и AppleScript.")
-                aboutRow("mic.fill", "Подкасты открываются в браузере, без встроенного входа.")
-                aboutRow("lock.shield", "Без телеметрии и внешних серверов.")
-                aboutRow("bolt.fill", "SwiftUI + AppKit. Без Electron.")
+                aboutRow("music.note", L("Music играет через Music.app и AppleScript.", "Music plays via Music.app and AppleScript."))
+                aboutRow("mic.fill", L("Подкасты открываются в браузере, без встроенного входа.", "Podcasts open in your browser with no embedded login."))
+                aboutRow("lock.shield", L("Без телеметрии и внешних серверов.", "No telemetry or external servers."))
+                aboutRow("bolt.fill", L("SwiftUI + AppKit. Без Electron.", "SwiftUI + AppKit. No Electron."))
             }
             .padding(.top, 8)
 
             Spacer()
 
-            Text("Cadence не аффилирован с Apple. Apple Music и Apple Podcasts — товарные знаки Apple Inc.")
+            Text(L(
+                "Cadence не аффилирован с Apple. Apple Music и Apple Podcasts — товарные знаки Apple Inc.",
+                "Cadence is not affiliated with Apple. Apple Music and Apple Podcasts are trademarks of Apple Inc."
+            ))
                 .font(.system(size: 9.5))
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)

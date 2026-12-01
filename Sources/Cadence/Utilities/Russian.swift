@@ -12,18 +12,30 @@ enum RU {
     }
 
     static func tracks(_ count: Int) -> String {
-        "\(count) \(plural(count, "трек", "трека", "треков"))"
+        if AppLanguage.current.isRussian {
+            return "\(count) \(plural(count, "трек", "трека", "треков"))"
+        }
+        return "\(count) \(count == 1 ? "track" : "tracks")"
     }
 
     static func albums(_ count: Int) -> String {
-        "\(count) \(plural(count, "альбом", "альбома", "альбомов"))"
+        if AppLanguage.current.isRussian {
+            return "\(count) \(plural(count, "альбом", "альбома", "альбомов"))"
+        }
+        return "\(count) \(count == 1 ? "album" : "albums")"
     }
 
     static func artists(_ count: Int) -> String {
-        "\(count) \(plural(count, "исполнитель", "исполнителя", "исполнителей"))"
+        if AppLanguage.current.isRussian {
+            return "\(count) \(plural(count, "исполнитель", "исполнителя", "исполнителей"))"
+        }
+        return "\(count) \(count == 1 ? "artist" : "artists")"
     }
 
     static func playlists(_ count: Int) -> String {
-        "\(count) \(plural(count, "плейлист", "плейлиста", "плейлистов"))"
+        if AppLanguage.current.isRussian {
+            return "\(count) \(plural(count, "плейлист", "плейлиста", "плейлистов"))"
+        }
+        return "\(count) \(count == 1 ? "playlist" : "playlists")"
     }
 }

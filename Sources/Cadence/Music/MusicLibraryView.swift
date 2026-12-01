@@ -32,8 +32,11 @@ struct MusicLibraryView: View {
             if !model.musicAccessGranted && model.wantsMusic {
                 BannerView(
                     kind: .warning,
-                    message: "Music ещё не подключён. Нажмите «Подключить» и разрешите управление Music в системном запросе.",
-                    actionTitle: "Подключить"
+                    message: L(
+                        "Music ещё не подключён. Нажмите «Подключить» и разрешите управление Music в системном запросе.",
+                        "Music is not connected yet. Click Connect and allow controlling Music in the system prompt."
+                    ),
+                    actionTitle: L("Подключить", "Connect")
                 ) {
                     model.connectMusic()
                 }
@@ -41,7 +44,7 @@ struct MusicLibraryView: View {
                 BannerView(
                     kind: .error,
                     message: error,
-                    actionTitle: "Повторить"
+                    actionTitle: L("Повторить", "Retry")
                 ) {
                     Task { await model.refreshLibrary() }
                 }
@@ -49,7 +52,7 @@ struct MusicLibraryView: View {
                 BannerView(
                     kind: .info,
                     message: warning,
-                    actionTitle: model.musicIsRunning ? "Обновить" : "Открыть Music"
+                    actionTitle: model.musicIsRunning ? L("Обновить", "Refresh") : L("Открыть Music", "Open Music")
                 ) {
                     if model.musicIsRunning {
                         Task { await model.refreshLibrary() }
@@ -95,16 +98,16 @@ private struct MusicSidebar: View {
         VStack(spacing: 0) {
             List(selection: selection) {
                 Section {
-                    sidebarRow(.home, title: "Обзор", icon: "home")
-                    sidebarRow(.songs, title: "Песни", icon: "music.note.list", count: model.library?.songs.count)
-                    sidebarRow(.albums, title: "Альбомы", icon: "square.stack", count: model.library?.albums.count)
-                    sidebarRow(.artists, title: "Исполнители", icon: "person.2", count: model.library?.artists.count)
+                    sidebarRow(.home, title: L("Обзор", "Overview"), icon: "home")
+                    sidebarRow(.songs, title: L("Песни", "Songs"), icon: "music.note.list", count: model.library?.songs.count)
+                    sidebarRow(.albums, title: L("Альбомы", "Albums"), icon: "square.stack", count: model.library?.albums.count)
+                    sidebarRow(.artists, title: L("Исполнители", "Artists"), icon: "person.2", count: model.library?.artists.count)
                 } header: {
-                    sectionHeader("Медиатека")
+                    sectionHeader(L("Медиатека", "Library"))
                 }
 
                 Section {
-                    sidebarRow(.playlists, title: "Все плейлисты", icon: "music.note.list", count: model.library?.userPlaylists.count)
+                    sidebarRow(.playlists, title: L("Все плейлисты", "All Playlists"), icon: "music.note.list", count: model.library?.userPlaylists.count)
                     if let playlists = model.library?.userPlaylists {
                         ForEach(playlists) { playlist in
                             HStack(spacing: 8) {
@@ -124,7 +127,7 @@ private struct MusicSidebar: View {
                         }
                     }
                 } header: {
-                    sectionHeader("Плейлисты")
+                    sectionHeader(L("Плейлисты", "Playlists"))
                 }
             }
             .listStyle(.sidebar)
@@ -174,11 +177,11 @@ private struct MusicSidebar: View {
                             .font(.system(size: 9.5))
                             .foregroundStyle(.tertiary)
                     } else if model.libraryStatus == .loading {
-                        Text("Читаем медиатеку…")
+                        Text(L("Читаем медиатеку…", "Reading library…"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
                     } else {
-                        Text("Медиатека не подключена")
+                        Text(L("Медиатека не подключена", "Library not connected"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
                     }
@@ -190,7 +193,7 @@ private struct MusicSidebar: View {
                         .scaleEffect(0.7)
                         .frame(width: 24, height: 24)
                 } else {
-                    IconButton(systemName: "arrow.clockwise", help: "Обновить медиатеку", size: 24) {
+                    IconButton(systemName: "arrow.clockwise", help: L("Обновить медиатеку", "Refresh Library"), size: 24) {
                         Task { await model.refreshLibrary() }
                     }
                 }
@@ -209,7 +212,7 @@ private struct MusicTopBar: View {
         HStack(spacing: 10) {
             IconButton(
                 systemName: "sidebar.left",
-                help: model.showSidebar ? "Скрыть меню (⌘⇧S)" : "Показать меню (⌘⇧S)",
+                help: model.showSidebar ? L("Скрыть меню (⌘⇧S)", "Hide Sidebar (⌘⇧S)") : L("Показать меню (⌘⇧S)", "Show Sidebar (⌘⇧S)"),
                 size: 26
             ) {
                 model.toggleSidebar()
@@ -219,7 +222,7 @@ private struct MusicTopBar: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.tertiary)
-                TextField("Поиск в медиатеке", text: $model.searchText)
+                TextField(L("Поиск в медиатеке", "Search library"), text: $model.searchText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .focused($searchFocused)
@@ -243,7 +246,7 @@ private struct MusicTopBar: View {
                             .foregroundStyle(.tertiary)
                     }
                     .buttonStyle(.plain)
-                    .help("Очистить поиск")
+                    .help(L("Очистить поиск", "Clear search"))
                 }
             }
             .padding(.horizontal, 9)
@@ -254,14 +257,14 @@ private struct MusicTopBar: View {
             Spacer(minLength: 8)
 
             if musicPermissionNeedsAttention {
-                Button("Подключить Music") {
+                Button(L("Подключить Music", "Connect Music")) {
                     model.connectMusic()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             }
 
-            IconButton(systemName: "music.note.house", help: "Открыть Music", size: 26) {
+            IconButton(systemName: "music.note.house", help: L("Открыть Music", "Open Music"), size: 26) {
                 model.openMusicApp()
             }
 
@@ -270,7 +273,7 @@ private struct MusicTopBar: View {
                     .controlSize(.small)
                     .frame(width: 26, height: 26)
             } else {
-                IconButton(systemName: "arrow.clockwise", help: "Обновить медиатеку (⌘⇧R)", size: 26) {
+                IconButton(systemName: "arrow.clockwise", help: L("Обновить медиатеку (⌘⇧R)", "Refresh Library (⌘⇧R)"), size: 26) {
                     Task { await model.refreshLibrary() }
                 }
             }
@@ -316,9 +319,9 @@ private struct MusicContentRouter: View {
                     } else {
                         EmptyStateView(
                             systemImage: "square.stack",
-                            title: "Альбом не найден",
-                            message: "Возможно, медиатека изменилась. Вернитесь к списку альбомов.",
-                            actionTitle: "К альбомам"
+                            title: L("Альбом не найден", "Album Not Found"),
+                            message: L("Возможно, медиатека изменилась. Вернитесь к списку альбомов.", "Your library may have changed. Return to the albums list."),
+                            actionTitle: L("К альбомам", "Back to Albums")
                         ) {
                             model.selectMusic(.albums)
                         }
@@ -329,9 +332,9 @@ private struct MusicContentRouter: View {
                     } else {
                         EmptyStateView(
                             systemImage: "person.2",
-                            title: "Исполнитель не найден",
-                            message: "Возможно, медиатека изменилась.",
-                            actionTitle: "К исполнителям"
+                            title: L("Исполнитель не найден", "Artist Not Found"),
+                            message: L("Возможно, медиатека изменилась.", "Your library may have changed."),
+                            actionTitle: L("К исполнителям", "Back to Artists")
                         ) {
                             model.selectMusic(.artists)
                         }
@@ -342,9 +345,9 @@ private struct MusicContentRouter: View {
                     } else {
                         EmptyStateView(
                             systemImage: "music.note.list",
-                            title: "Плейлист не найден",
-                            message: "Возможно, плейлист был переименован или удалён.",
-                            actionTitle: "К плейлистам"
+                            title: L("Плейлист не найден", "Playlist Not Found"),
+                            message: L("Возможно, плейлист был переименован или удалён.", "This playlist may have been renamed or deleted."),
+                            actionTitle: L("К плейлистам", "Back to Playlists")
                         ) {
                             model.selectMusic(.playlists)
                         }

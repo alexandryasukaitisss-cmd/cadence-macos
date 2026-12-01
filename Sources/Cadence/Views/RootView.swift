@@ -5,6 +5,7 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var playback: PlaybackCoordinator
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.system.rawValue
     @State private var didAppear = false
 
     var body: some View {
@@ -24,6 +25,7 @@ struct RootView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 NowPlayingBar(music: model.music)
             }
+            .id(appLanguageRaw)
             .background(Color(nsColor: .windowBackgroundColor))
 
             if let toast = model.toast {
@@ -99,7 +101,7 @@ private struct AppTitleBar: View {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 11, weight: .semibold))
-                        Text("Поиск")
+                        Text(L("Поиск", "Search"))
                             .font(.system(size: 11.5, weight: .medium))
                         Text("⌘K")
                             .font(.system(size: 10, weight: .semibold, design: .rounded))
@@ -114,11 +116,11 @@ private struct AppTitleBar: View {
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help("Поиск и команды (⌘K)")
+                .help(L("Поиск и команды (⌘K)", "Search & Commands (⌘K)"))
 
                 IconButton(
                     systemName: "pip",
-                    help: model.showMiniPlayer ? "Скрыть мини-плеер" : "Мини-плеер (⌘⇧M)",
+                    help: model.showMiniPlayer ? L("Скрыть мини-плеер", "Hide Mini Player") : L("Мини-плеер (⌘⇧M)", "Mini Player (⌘⇧M)"),
                     accent: model.showMiniPlayer ? model.source.accent : nil
                 ) {
                     model.toggleMiniPlayer()
@@ -132,8 +134,8 @@ private struct AppTitleBar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Настройки")
-                .help("Настройки (⌘,)")
+                .accessibilityLabel(L("Настройки", "Settings"))
+                .help(L("Настройки (⌘,)", "Settings (⌘,)"))
             }
         }
         .padding(.horizontal, 16)
@@ -175,7 +177,7 @@ private struct SourceSwitcher: View {
     var body: some View {
         HStack(spacing: 2) {
             switcherButton(.music, title: "Music", icon: "music.note")
-            switcherButton(.podcasts, title: "Подкасты", icon: "mic.fill")
+            switcherButton(.podcasts, title: L("Подкасты", "Podcasts"), icon: "mic.fill")
         }
         .padding(3)
         .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
