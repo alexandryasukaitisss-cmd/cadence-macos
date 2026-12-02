@@ -30,6 +30,24 @@ public final class CatalogSearchService: CatalogSearching {
         try await search(term: term, media: "music", entity: "album", limit: limit)
     }
 
+    /// Look up the exact catalog identity; a related result is not a substitution.
+    public func lookupItem(id: String, country: String? = nil) async throws -> CatalogItem? {
+        let storefront = country ?? self.country
+        guard !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) }),
+              let number = Int(id), number > 0,
+              storefront.utf8.count == 2, storefront.utf8.allSatisfy({
+                  (65...90).contains($0) || (97...122).contains($0)
+              }) else { throw CatalogSearchError.invalidResponse }
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "itunes.apple.com"
+        components.path = "/lookup"
+        components.queryItems = [URLQueryItem(name: "id", value: String(number)),
+                                 URLQueryItem(name: "country", value: storefront.lowercased())]
+        guard let url = components.url else { throw CatalogSearchError.invalidResponse }
+        return try await fetch(url).first { $0.id == String(number) }
+    }
+
     public func lookupPodcast(collectionID: Int) async throws -> CatalogItem? {
         var components = URLComponents()
         components.scheme = "https"
@@ -100,6 +118,9 @@ public final class CatalogSearchService: CatalogSearching {
     private struct CatalogResult: Decodable {
         var wrapperType: String?
         var kind: String?
+        var artistId: Int?
+        var collectionType: String?
+        var artistLinkUrl: String?
         var trackId: Int?
         var collectionId: Int?
         var trackName: String?
@@ -136,6 +157,15 @@ public final class CatalogSearchService: CatalogSearching {
     /// Classifies one result: songs and podcasts by `kind`, albums by `wrapperType`.
     /// Anything else (music videos, episodes) is skipped.
     private static func item(from result: CatalogResult) -> CatalogItem? {
+        if result.wrapperType == "artist" {
+            guard let id = result.artistId, id > 0, let name = result.artistName, !MusicText.normalized(name).isEmpty else { return nil }
+            // CatalogItem's existing Codable kind has no artist case. Preserve the
+            // entity identity in a canonical artist URL, never a song or album link.
+            let canonical = URL(string: "https://music.apple.com/artist/\(id)")!
+            let supplied = result.url(result.artistLinkUrl)
+            let url = supplied.flatMap { CatalogItem.isArtistURL($0, id: String(id)) ? $0 : nil } ?? canonical
+            return CatalogItem(id: String(id), kind: .album, title: name, artist: name, viewURL: url)
+        }
         guard let id = result.identifier else { return nil }
         switch result.kind ?? "" {
         case "song":
@@ -166,7 +196,7 @@ public final class CatalogSearchService: CatalogSearching {
                 feedURL: result.url(result.feedUrl)
             )
         default:
-            guard result.wrapperType == "collection" else { return nil }
+            guard result.wrapperType == "collection", result.collectionType == "Album" else { return nil }
             return CatalogItem(
                 id: id,
                 kind: .album,
@@ -180,5 +210,22 @@ public final class CatalogSearchService: CatalogSearching {
                 trackCount: result.trackCount
             )
         }
+    }
+}
+
+
+extension CatalogItem {
+    /// Artist lookups use an official artist URL rather than expanding the persisted Kind schema.
+    public var isLookupArtist: Bool {
+        kind == .album && viewURL.map { Self.isArtistURL($0, id: id) } == true
+    }
+
+    fileprivate static func isArtistURL(_ url: URL, id: String) -> Bool {
+        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil, url.port == nil,
+              ["music.apple.com", "itunes.apple.com"].contains(url.host?.lowercased() ?? "") else { return false }
+        let parts = url.path.split(separator: "/")
+        let path = parts.first?.count == 2 ? Array(parts.dropFirst()) : Array(parts)
+        return (path.count == 2 || path.count == 3) && path.first == "artist" &&
+            (path.last == Substring(id) || path.last == Substring("id" + id))
     }
 }

@@ -190,6 +190,30 @@ public struct MusicLibraryIndex: Sendable {
         return artists.first { $0.id == normalized }
     }
 
+    /// Apple catalog IDs are not library persistent IDs. Use exact folded metadata
+    /// rather than fuzzy search scores for actions which can trigger playback.
+    public func match(catalogItem item: CatalogItem) -> MusicSearchResult? {
+        let name = MusicText.normalized(item.title)
+        let artistName = MusicText.normalized(item.artist)
+        guard !name.isEmpty, !artistName.isEmpty else { return nil }
+        if item.isLookupArtist { return artist(named: item.artist).map(MusicSearchResult.artist) }
+        switch item.kind {
+        case .song:
+            let candidates = songs.filter {
+                !$0.isMissing && MusicText.normalized($0.title) == name && MusicText.normalized($0.displayArtist) == artistName
+            }
+            if candidates.count == 1 { return .track(candidates[0]) }
+            // Do not autoplay the wrong edition when title/artist alone are ambiguous.
+            guard let collection = item.collectionName, !MusicText.normalized(collection).isEmpty else { return nil }
+            let editions = candidates.filter { MusicText.normalized($0.album) == MusicText.normalized(collection) }
+            return editions.count == 1 ? .track(editions[0]) : nil
+        case .album:
+            return albums.first { MusicText.normalized($0.title) == name && MusicText.normalized($0.artist) == artistName }
+                .map(MusicSearchResult.album)
+        case .podcast: return nil
+        }
+    }
+
     public func tracks(in album: MusicAlbum) -> [MusicTrack] {
         album.tracks
     }

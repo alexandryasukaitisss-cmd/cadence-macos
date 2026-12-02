@@ -37,7 +37,7 @@ struct PodcastEpisodeRow: View {
                         .font(.caption.bold()).foregroundStyle(Theme.podcastAccent)
                         .accessibilityLabel(L("Только по подписке Apple Podcasts+", "Apple Podcasts+ subscribers only"))
                     if let url = episode.applePodcastsURL {
-                        Button { NSWorkspace.shared.open(url) } label: {
+                        Button { model.openInApplePodcasts(url) } label: {
                             Label(L("Открыть в Apple Podcasts", "Open in Apple Podcasts"), systemImage: "arrow.up.right.square")
                                 .font(.caption)
                         }.buttonStyle(.borderless)
@@ -69,7 +69,7 @@ struct PodcastEpisodeRow: View {
             model.markEpisodePlayed(episode, isPlayed: !episode.isPlayed)
         }
         if episode.isSubscriberOnly, let url = episode.applePodcastsURL {
-            Button(L("Открыть в Apple Podcasts", "Open in Apple Podcasts")) { NSWorkspace.shared.open(url) }
+            Button(L("Открыть в Apple Podcasts", "Open in Apple Podcasts")) { model.openInApplePodcasts(url) }
         }
     }
 }

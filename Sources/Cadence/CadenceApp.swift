@@ -5,7 +5,7 @@ import SwiftUI
 @main
 struct CadenceApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model = AppModel()
+    @StateObject private var model = AppModel.shared
     @StateObject private var updater = GitHubCommitUpdater(
         repository: "alexandryasukaitisss-cmd/cadence-macos",
         bundleName: "Cadence.app",
@@ -13,7 +13,7 @@ struct CadenceApp: App {
     )
 
     var body: some Scene {
-        WindowGroup("Cadence", id: "main") {
+        Window("Cadence", id: "main") {
             RootView()
                 .environmentObject(model)
                 .environmentObject(model.playback)
@@ -75,6 +75,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { AppModel.shared.handleIncomingURL(url) }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
@@ -100,7 +104,10 @@ struct CadenceCommands: Commands {
     @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.system.rawValue
 
     var body: some Commands {
-        CommandGroup(replacing: .newItem) {}
+        CommandGroup(replacing: .newItem) {
+            Button(L("Открыть ссылку…", "Open Link…")) { model.presentOpenLink() }
+                .keyboardShortcut("l", modifiers: .command)
+        }
         CommandGroup(after: .appInfo) {
             if let candidate = updater.availableUpdate {
                 Button(L("Обновить до коммита \(candidate.shortSHA)…", "Update to Commit \(candidate.shortSHA)…")) {

@@ -78,9 +78,12 @@ private struct GeneralSettingsView: View {
                 }
             }
 
+            BrowserLinksSection()
+
             Section(L("Горячие клавиши", "Keyboard Shortcuts")) {
-                shortcutRow(L("Командная палитра", "Command Palette"), "⌘K")
-                shortcutRow(L("Поиск в медиатеке", "Search Library"), "⌘F")
+                shortcutRow(L("Командная палитра", "Command Palette"), "⌘⇧K")
+                shortcutRow(L("Поиск в медиатеке", "Search Library"), "⌘F / ⌘K")
+                shortcutRow(L("Открыть ссылку…", "Open Link…"), "⌘L")
                 shortcutRow(L("Music / Подкасты", "Music / Podcasts"), "⌘1 / ⌘2")
                 shortcutRow(L("Играть или пауза", "Play / Pause"), "⌘⇧P")
                 shortcutRow(L("Мини-плеер", "Mini Player"), "⌘⇧M")
@@ -100,6 +103,69 @@ private struct GeneralSettingsView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+    }
+}
+
+private struct BrowserLinksSection: View {
+    private typealias Group = DefaultLinkHandlerManager.Group
+    private let manager = DefaultLinkHandlerManager()
+    @State private var statuses: [Group: String] = [:]
+    @State private var working: Group?
+    @State private var feedback: String?
+
+    var body: some View {
+        Section {
+            ForEach(Group.allCases, id: \.self) { group in
+                let title = group == .music ? "Apple Music" : "Apple Podcasts"
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title).fontWeight(.medium)
+                    Text(statuses[group] ?? "—")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button(L("Включить Cadence", "Enable Cadence")) { change(group, restore: false) }
+                            .accessibilityLabel(L("Открывать ссылки \(title) в Cadence", "Open \(title) links in Cadence"))
+                        Button(L("Восстановить", "Restore")) { change(group, restore: true) }
+                            .help(L("Вернуть ссылки в \(title)", "Restore links to \(title)"))
+                            .accessibilityLabel(L("Вернуть ссылки в \(title)", "Restore links to \(title)"))
+                        if working == group {
+                            ProgressView().controlSize(.small)
+                                .accessibilityLabel(L("Изменение назначения", "Changing handler"))
+                        }
+                    }.controlSize(.small).disabled(working != nil)
+                }
+            }
+            if let feedback { Text(feedback).font(.callout).textSelection(.enabled) }
+        } header: {
+            Text(L("Ссылки из браузера", "Browser Links"))
+        } footer: {
+            Text(L("macOS может запросить подтверждение. Для обычных HTTPS-ссылок Apple установите необязательное расширение Chromium из Extras/BrowserRedirector/.",
+                   "macOS may ask for confirmation. For standard Apple HTTPS links, install the optional Chromium extension from Extras/BrowserRedirector/."))
+        }
+        .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+
+    private func refresh() {
+        statuses = Dictionary(uniqueKeysWithValues: Group.allCases.map { ($0, manager.status(for: $0)) })
+    }
+
+    private func change(_ group: Group, restore: Bool) {
+        guard working == nil else { return }
+        working = group
+        feedback = nil
+        Task { @MainActor in
+            defer { refresh(); working = nil }
+            do {
+                switch (group, restore) {
+                case (.music, false): try await manager.setCadenceAsAppleMusicHandler()
+                case (.music, true): try await manager.restoreSystemAppleMusicHandler()
+                case (.podcasts, false): try await manager.setCadenceAsPodcastsHandler()
+                case (.podcasts, true): try await manager.restoreSystemPodcastsHandler()
+                }
+                feedback = L("Назначения обновлены.", "Link handlers updated.")
+            } catch { feedback = error.localizedDescription }
         }
     }
 }
@@ -227,7 +293,7 @@ private struct AboutSettingsView: View {
     @EnvironmentObject private var model: AppModel
 
     private var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.3.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? L("локальная сборка", "local build")
     }
 
     var body: some View {

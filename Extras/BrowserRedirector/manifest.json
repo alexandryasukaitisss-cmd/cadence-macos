@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Open in Cadence",
+  "version": "0.4.1",
+  "description": "Open Apple Music and Apple Podcasts links in Cadence, with an option to stay on the web.",
+  "content_scripts": [
+    {
+      "matches": ["https://music.apple.com/*", "https://podcasts.apple.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ]
+}

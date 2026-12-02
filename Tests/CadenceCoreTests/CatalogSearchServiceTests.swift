@@ -247,6 +247,77 @@ final class CatalogSearchServiceTests: XCTestCase {
         XCTAssertEqual(album.trackCount, 11)
     }
 
+    func testLookupUsesRequestedStorefrontAndRequiresExactID() async throws {
+        let (service, loader) = try makeService(dataByEntity: ["": songFixture], country: "gb")
+        let song = try await service.lookupItem(id: "1440926883", country: "TR")
+        XCTAssertEqual(song?.kind, .song)
+        let request = try XCTUnwrap(loader.requests.first)
+        XCTAssertEqual(request.url?.host, "itunes.apple.com")
+        XCTAssertEqual(request.url?.path, "/lookup")
+        XCTAssertEqual(try queryValues(of: request), ["id": "1440926883", "country": "tr"])
+        let unrelated = try await service.lookupItem(id: "123")
+        XCTAssertNil(unrelated)
+        XCTAssertEqual(try queryValues(of: XCTUnwrap(loader.requests.last))["country"], "gb")
+    }
+
+    func testLookupInvalidIDOrStorefrontDoesNotSendRequest() async throws {
+        let (service, loader) = try makeService()
+        for (id, country) in [("", "us"), ("0", "us"), ("1,2", "us"), ("3", "u1")] {
+            do {
+                _ = try await service.lookupItem(id: id, country: country)
+                XCTFail("Expected invalid lookup")
+            } catch CatalogSearchError.invalidResponse {}
+        }
+        XCTAssertTrue(loader.requests.isEmpty)
+    }
+
+    func testLookupArtistCanonicalIdentityAndMatch() async throws {
+        let fixture = Data(#"{"resultCount":2,"results":[{"wrapperType":"artist","artistId":8,"artistName":"Björk","artistLinkUrl":"https://music.apple.com/is/artist/bjork/8?uo=4"},{"wrapperType":"artist","artistId":9,"artistName":"Other"}]}"#.utf8)
+        let (service, _) = try makeService(dataByEntity: ["": fixture])
+        let first = try await service.lookupItem(id: "8")
+        let artist = try XCTUnwrap(first)
+        XCTAssertTrue(artist.isLookupArtist)
+        XCTAssertEqual(artist.title, "Björk")
+        let second = try await service.lookupItem(id: "9")
+        XCTAssertEqual(second?.viewURL?.absoluteString, "https://music.apple.com/artist/9")
+        let index = linkLibrary
+        guard case let .artist(match) = index.match(catalogItem: artist) else { return XCTFail("Expected artist") }
+        XCTAssertEqual(match.name, "BJORK")
+    }
+
+    func testLookupAlbumAndMatchWithNormalizedAlbumArtist() async throws {
+        let (service, _) = try makeService(dataByEntity: ["": albumFixture])
+        let result = try await service.lookupItem(id: "1440926870")
+        XCTAssertEqual(result?.kind, .album)
+        let album = CatalogItem(id: "7", kind: .album, title: " DAYLIGHT ", artist: "Björk")
+        guard case let .album(match) = linkLibrary.match(catalogItem: album) else { return XCTFail("Expected album") }
+        XCTAssertEqual(match.title, "Daylight")
+        XCTAssertNil(linkLibrary.match(catalogItem: CatalogItem(id: "7", kind: .album, title: "Daylight", artist: "Other")))
+    }
+
+    func testMatchSongRequiresNormalizedTitleAndArtistAndDisambiguatesEditions() {
+        let index = linkLibrary
+        func song(_ title: String, _ artist: String, _ collection: String? = nil) -> CatalogItem {
+            CatalogItem(id: "999", kind: .song, title: title, artist: artist, collectionName: collection)
+        }
+        XCTAssertNil(index.match(catalogItem: song("Night", "Wrong")))
+        XCTAssertNil(index.match(catalogItem: song("Night", "")))
+        XCTAssertNil(index.match(catalogItem: song("Nigh", "BJORK")))
+        XCTAssertNil(index.match(catalogItem: song("Night", "BJORK")))
+        guard case let .track(track) = index.match(catalogItem: song(" NIGHT ", "Björk", "DAYLIGHT")) else {
+            return XCTFail("Expected the requested edition")
+        }
+        XCTAssertEqual(track.id, 1)
+    }
+
+    private var linkLibrary: MusicLibraryIndex {
+        let tracks = ["Daylight", "Live"].enumerated().map { index, album in
+            MusicTrack(id: index + 1, persistentID: String(index + 1), title: "Night", artist: "BJORK",
+                       album: album, albumArtist: "BJORK", duration: 180)
+        }
+        return MusicLibraryIndex(snapshot: .init(tracks: tracks, playlists: []))
+    }
+
     // MARK: - Request encoding
 
     func testRequestEncodingAndParameters() async throws {

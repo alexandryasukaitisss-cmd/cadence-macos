@@ -36,6 +36,12 @@ struct ToastMessage: Identifiable, Equatable {
 
 @MainActor
 final class AppModel: ObservableObject {
+    static let shared = AppModel()
+    @Published var showOpenLink = false
+    var openMainWindow: (() -> Void)?
+    private var recentLinks = CadenceLinkReceipts()
+    private var routingTask: Task<Void, Never>?
+    private var initialLibraryLoad: Task<Void, Never>?
     @Published var showQueueDrawer = false
     @Published var sidebarFilter: SidebarLibraryFilter = .all
     @Published private(set) var podcastSnapshot = PodcastLibrarySnapshot()
@@ -193,7 +199,7 @@ final class AppModel: ObservableObject {
         } else if wantsMusic, musicAccessGranted, !DebugSupport.disableMusicAutomation, DebugSupport.fixtureDirectory == nil {
             music.start()
         }
-        if DebugSupport.fixtureDirectory == nil { Task { await refreshLibrary(launchMusic: false) } }
+        if DebugSupport.fixtureDirectory == nil { initialLibraryLoad = Task { await refreshLibrary(launchMusic: false) } }
 
         if DebugSupport.showPaletteAtLaunch {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -485,10 +491,108 @@ final class AppModel: ObservableObject {
         NSWorkspace.shared.open([viewURL], withApplicationAt: musicURL, configuration: configuration) { [weak self] _, error in
             if let error {
                 Task { @MainActor in
-                    self?.showToast("Не удалось открыть Music: \(error.localizedDescription)")
+                    self?.showToast(L("Не удалось открыть Music: ", "Could not open Music: ") + error.localizedDescription)
                 }
             }
         }
+    }
+
+    func openInApplePodcasts(_ url: URL) {
+        DefaultLinkHandlerManager.openInPodcasts(url) { [weak self] error in
+            if let error { self?.showToast(L("Не удалось открыть Подкасты: ", "Could not open Podcasts: ") + error.localizedDescription) }
+        }
+    }
+
+    private func focusMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        openMainWindow?()
+    }
+
+    func presentOpenLink() {
+        focusMainWindow()
+        showOpenLink = true
+    }
+
+    func handleIncomingURL(_ url: URL, pasted: Bool = false) {
+        guard recentLinks.accept(url) else { return }
+        bootstrap()
+        focusMainWindow()
+        let link = pasted ? CadenceLinkRouter.parsePasted(url) : CadenceLinkRouter.parse(url)
+        // Process a multi-URL Apple event in order; a slow earlier lookup must not override a later result.
+        let previous = routingTask
+        routingTask = Task {
+            await previous?.value
+            do { try await route(link) }
+            catch { showToast(L("Не удалось открыть ссылку: ", "Could not open link: ") + error.localizedDescription) }
+        }
+    }
+
+    private func route(_ link: CadenceIncomingLink) async throws {
+        switch link {
+        case .unsupported:
+            showToast(L("Эта ссылка не поддерживается.", "This link is not supported."))
+        case let .musicPlaylist(id, slug, _, _):
+            searchFromLink(slug?.replacingOccurrences(of: "-", with: " ") ?? id,
+                           message: L("Ищем плейлист по названию.", "Searching for the linked playlist."))
+        case let .musicSong(id, _, country, url), let .musicAlbum(id, country, url), let .musicArtist(id, country, url):
+            let fallback = url.deletingLastPathComponent().lastPathComponent
+            let query = ["album", "artist", "song"].contains(fallback) ? id : fallback.replacingOccurrences(of: "-", with: " ")
+            let item: CatalogItem?
+            do { item = try await catalog.lookupItem(id: id, country: country ?? catalogCountry) }
+            catch {
+                searchFromLink(query, message: L("Каталог недоступен. Открыт поиск по ссылке.", "Catalog unavailable. Showing search for this link."))
+                return
+            }
+            guard let item else {
+                searchFromLink(query, message: L("В каталоге нет данных для ссылки.", "No catalog details for this link."))
+                return
+            }
+            if library == nil { await initialLibraryLoad?.value }
+            switch (link, library?.match(catalogItem: item)) {
+            case let (.musicSong, .track(track)):
+                selectMusic(library?.album(forKey: track.albumKey).map { .album($0.id) } ?? .songs)
+                prepareMusicUse()
+                playback.playNow(.music(track), context: L("По ссылке", "Opened from a link"))
+                showToast(L("Выбран трек: ", "Selected track: ") + track.title)
+            case let (.musicAlbum, .album(album)): selectMusic(.album(album.id))
+            case let (.musicArtist, .artist(artist)): selectMusic(.artist(artist.name))
+            default:
+                let terms = item.isLookupArtist ? item.artist : [item.title, item.artist].filter { !$0.isEmpty }.joined(separator: " ")
+                searchFromLink(terms, message: L("Нет точного совпадения в медиатеке. Открыт поиск.",
+                                                 "No exact match in your library. Showing search results."))
+            }
+        case let .podcastShow(id, _, country, _):
+            guard let collectionID = Int(id) else { throw CatalogSearchError.invalidResponse }
+            let store = playback.store
+            podcastSnapshot = try await store.snapshot()
+            if let show = podcastSnapshot.shows.first(where: { $0.isSubscribed && $0.storeCollectionID == collectionID }) {
+                selectMusic(.podcastShow(show.id))
+                return
+            }
+            let service = country.map { CatalogSearchService(country: $0) } ?? catalog
+            guard let item = try await service.lookupPodcast(collectionID: collectionID), let url = item.feedURL else {
+                showToast(L("RSS-лента подкаста не найдена.", "No RSS feed was found for this show."))
+                return
+            }
+            try await store.subscribe(item)
+            try await openSubscribedFeed(url)
+        case let .podcastFeed(url):
+            try await playback.store.subscribe(feedURL: url)
+            try await openSubscribedFeed(url)
+        }
+    }
+
+    private func openSubscribedFeed(_ url: URL) async throws {
+        podcastSnapshot = try await playback.store.snapshot()
+        if let show = podcastSnapshot.shows.first(where: { $0.isSubscribed && $0.feedURL == url }) {
+            selectMusic(.podcastShow(show.id))
+        }
+    }
+
+    private func searchFromLink(_ query: String, message: String) {
+        selectMusic(.search)
+        if searchText == query { updateSearch() } else { searchText = query }
+        showToast(message)
     }
 
     private func updateSearch() {

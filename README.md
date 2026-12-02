@@ -8,7 +8,7 @@
 
 <p align="center"><a href="https://github.com/alexandryasukaitisss-cmd/cadence-macos/actions/workflows/ci.yml"><img src="https://github.com/alexandryasukaitisss-cmd/cadence-macos/actions/workflows/ci.yml/badge.svg" alt="ci"></a></p>
 
-Version **0.4.0** · macOS 14 or newer. Browse your Music library without launching Music.app. Play a podcast in Cadence, interrupt it with a song, and return to the episode at its saved position.
+Version **0.4.1** · macOS 14 or newer. Browse your Music library without launching Music.app. Play a podcast in Cadence, interrupt it with a song, and return to the episode at its saved position.
 
 Русская версия: [README.ru.md](README.ru.md).
 
@@ -20,12 +20,20 @@ Version **0.4.0** · macOS 14 or newer. Browse your Music library without launch
 brew install --cask alexandryasukaitisss-cmd/tap/cadence
 ```
 
-Or download `Cadence-0.4.0-macos-arm64.zip` from [GitHub Releases](https://github.com/alexandryasukaitisss-cmd/cadence-macos/releases/latest), unzip, and move `Cadence.app` to `/Applications`.
+Or download `Cadence-0.4.1-macos-arm64.zip` from [GitHub Releases](https://github.com/alexandryasukaitisss-cmd/cadence-macos/releases/latest), unzip, and move `Cadence.app` to `/Applications`.
 
 > [!NOTE]
 > **First launch on macOS (not Apple-notarized):** Prebuilt releases are ad-hoc signed, so macOS Gatekeeper will show *"Apple could not verify 'Cadence' is free of malware"* on first launch. To open it once:
 > - **Without Terminal:** click **Done** (not *Move to Trash*), open **System Settings → Privacy & Security**, scroll down to **Security**, and click **Open Anyway**.
 > - **Or via Terminal:** `xattr -dr com.apple.quarantine /Applications/Cadence.app`
+
+## Open browser links in Cadence
+
+Launch the installed **Cadence.app**, then open **Settings → Browser Links**. Enable Apple Music (`music://`, `musics://`, `itms://`, `itmss://`) or Podcasts (`podcasts://`, `podcast://`, `feed://`) and confirm any macOS prompt. Use **Restore** to select the corresponding Apple app again. This changes those schemes for the whole Mac user account, not the default web browser; other iTunes Store or feed links using the same schemes may also reach Cadence.
+
+For ordinary `https://music.apple.com/…` and `https://podcasts.apple.com/…` links, optionally install the [Chromium browser redirector](Extras/BrowserRedirector/README.md). **Stay in browser** skips the handoff for that URL. Without the extension (including in Safari), paste a supported Apple link or an RSS feed URL into Cadence with **Open Link…** (`⌘L`).
+
+A matched local song plays; albums and artists open in your library. Other music links open a catalog search. A podcast show link opens your subscription or subscribes to the show when a public feed is available. RSS links subscribe to their feed.
 
 ## What is in this release
 

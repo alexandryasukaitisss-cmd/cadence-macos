@@ -282,6 +282,9 @@ struct CommandPaletteOverlay: View {
     private var quickCommands: [PaletteCommand] {
         let isPlaying = playback.snapshot?.isPlaying == true
         return [
+            PaletteCommand(id: "open-link", title: L("Открыть ссылку…", "Open Link…"),
+                           subtitle: L("Apple Music, подкаст или RSS", "Apple Music, podcast or RSS"),
+                           icon: "link", shortcut: "⌘L", accent: nil, action: { model.presentOpenLink() }),
             PaletteCommand(
                 id: "playpause",
                 title: isPlaying ? L("Пауза", "Pause") : L("Играть", "Play"),

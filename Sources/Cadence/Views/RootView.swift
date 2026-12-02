@@ -5,6 +5,7 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.system.rawValue
+    @Environment(\.openWindow) private var openWindow
     @State private var didAppear = false
 
     var body: some View {
@@ -57,7 +58,11 @@ struct RootView: View {
             OnboardingView()
                 .environmentObject(model)
         }
+        .sheet(isPresented: $model.showOpenLink) { OpenLinkSheet().environmentObject(model) }
+        .onOpenURL { model.handleIncomingURL($0) }
         .onAppear {
+            let open = openWindow
+            model.openMainWindow = { open(id: "main") }
             guard !didAppear else { return }
             didAppear = true
             DebugSupport.log("RootView.onAppear")
@@ -97,4 +102,39 @@ private struct WindowConfigurator: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+private struct OpenLinkSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var input = ""
+
+    private var validURL: URL? {
+        guard let url = URL(string: input.trimmingCharacters(in: .whitespacesAndNewlines),
+                            encodingInvalidCharacters: false) else { return nil }
+        if case .unsupported = CadenceLinkRouter.parsePasted(url) { return nil }
+        return url
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L("Открыть ссылку", "Open Link")).font(.title2.bold())
+            Text(L("Вставьте ссылку Apple Music, Apple Podcasts или адрес RSS-ленты.",
+                   "Paste an Apple Music link, an Apple Podcasts link, or an RSS feed address."))
+            TextField(L("Адрес ссылки", "Link address"), text: $input).focused($focused)
+            if !input.isEmpty && validURL == nil {
+                Text(L("Этот адрес не поддерживается.", "This address isn’t supported.")).foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button(L("Отмена", "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("Открыть", "Open")) {
+                    guard let url = validURL else { return }
+                    dismiss()
+                    model.handleIncomingURL(url, pasted: true)
+                }.keyboardShortcut(.defaultAction).disabled(validURL == nil)
+            }
+        }.padding(20).frame(width: 440).onAppear { focused = true }
+    }
 }
