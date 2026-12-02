@@ -22,6 +22,7 @@ struct SpotifastSidebarView: View {
             VStack(spacing: 2) {
                 navigation(.home, "house", L("Главная", "Home"))
                 navigation(.search, "magnifyingglass", L("Поиск", "Search"))
+                navigation(.podcasts, "mic.fill", L("Подкасты", "Podcasts"), badge: playableUnplayed)
                 navigation(.sideA, "record.circle", L("Сторона А", "Side A"))
             }.padding(10)
             Divider()
@@ -84,7 +85,7 @@ struct SpotifastSidebarView: View {
             Divider()
             HStack {
                 let songs = model.library?.songs.count ?? 0
-                let shows = model.podcastSnapshot.shows.filter(\.isSubscribed).count
+                let shows = model.podcastSnapshot.visibleShows.count
                 Text(L("Песни: \(songs) · Шоу: \(shows)", "Songs: \(songs) · Shows: \(shows)"))
                     .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
@@ -100,22 +101,40 @@ struct SpotifastSidebarView: View {
         // Playhead updates change episodes, not the sidebar. Only rebuild/sort
         // the potentially large library when a visible input actually changes.
         .onChange(of: ListRevision(fetchedAt: model.library?.snapshot.fetchedAt,
-                                   shows: model.podcastSnapshot.shows, filter: model.sidebarFilter,
+                                   shows: model.podcastSnapshot.visibleShows, filter: model.sidebarFilter,
                                    text: filterText, sortByTitle: sortByTitle), initial: true) { _, _ in
             visibleEntries = entries()
         }
     }
 
-    private func navigation(_ destination: MusicDestination, _ icon: String, _ title: String) -> some View {
-        Button {
+    private var playableUnplayed: Int {
+        model.podcastSnapshot.episodes.filter {
+            !$0.isPlayed && !$0.isSubscriberOnly && ($0.audioURL != nil ||
+                $0.localFileURL.map { FileManager.default.isReadableFile(atPath: $0.path) } == true)
+        }.count
+    }
+
+    private func navigation(_ destination: MusicDestination, _ icon: String, _ title: String, badge: Int = 0) -> some View {
+        let selected: Bool
+        if case .podcastShow = model.musicDestination { selected = destination == .podcasts }
+        else { selected = model.musicDestination == destination }
+        return Button {
             if destination == .search { model.focusSearch() } else { model.selectMusic(destination) }
         } label: {
-            Label(title, systemImage: icon)
-                .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-                .background(.primary.opacity(model.musicDestination == destination ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 6))
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(model.musicDestination == destination ? .isSelected : [])
+            HStack {
+                Label(title, systemImage: icon)
+                Spacer()
+                if badge > 0 {
+                    Text(String(badge)).font(.caption.weight(.medium)).monospacedDigit()
+                        .padding(.horizontal, 6).background(.primary.opacity(0.08), in: Capsule())
+                        .accessibilityLabel(L("Доступных непрослушанных: \(badge)", "Playable unplayed episodes: \(badge)"))
+                }
+            }
+            .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .background(.primary.opacity(selected ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func chipTitle(_ value: SidebarLibraryFilter) -> String {
@@ -140,7 +159,7 @@ struct SpotifastSidebarView: View {
             if filter == .all || filter == .artists { entries += library.artists.map { .artist($0) } }
         }
         if filter == .all || filter == .podcasts {
-            entries += model.podcastSnapshot.shows.filter(\.isSubscribed).map { .show($0) }
+            entries += model.podcastSnapshot.visibleShows.map { .show($0) }
         }
         if !filterText.isEmpty { entries = entries.filter { $0.title.localizedCaseInsensitiveContains(filterText) } }
         let dates: [String: Date]
@@ -161,8 +180,17 @@ struct SpotifastSidebarView: View {
                 return (entry.id, date)
             }, uniquingKeysWith: max)
         }
+        let ranks = Dictionary(uniqueKeysWithValues: model.podcastSnapshot.visibleShows.enumerated().map { ($1.id, $0) })
         return entries.sorted { lhs, rhs in
             if lhs.pinRank != rhs.pinRank { return lhs.pinRank < rhs.pinRank }
+            if !sortByTitle {
+                switch (lhs, rhs) {
+                case let (.show(a), .show(b)): return ranks[a.id, default: 0] < ranks[b.id, default: 0]
+                case (.show, _): return true
+                case (_, .show): return false
+                default: break
+                }
+            }
             if let a = dates[lhs.id], let b = dates[rhs.id], a != b { return a > b }
             let order = lhs.title.localizedStandardCompare(rhs.title)
             return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
@@ -193,7 +221,7 @@ enum ShellEntry: Identifiable {
         case .playlist(let p): return L("Плейлист · \(p.trackCount)", "Playlist · \(p.trackCount)")
         case .album(let a): return L("Альбом · ", "Album · ") + a.artist
         case .artist: return L("Исполнитель", "Artist")
-        case .show(let s): return s.author.isEmpty ? L("Подкаст", "Podcast") : L("Подкаст · ", "Podcast · ") + s.author
+        case .show(let s): return (s.isSubscribed ? L("Подписка", "Following") : L("В истории", "Listened")) + (s.author.isEmpty ? "" : " · " + s.author)
         }
     }
     var pinRank: Int {

@@ -34,7 +34,8 @@ public struct ApplePodcastsSQLiteImporter: Sendable {
         var shows: [Int64: PodcastShow] = [:]
         var showIDs = Set<String>(), episodeIDs = Set<String>()
         let showColumns = podcasts.select(["Z_PK", "ZTITLE", "ZAUTHOR", "ZFEEDURL", "ZSTORECOLLECTIONID",
-                                          "ZSUBSCRIBED", "ZARTWORKTEMPLATEURL", "ZIMAGEURL"], alias: "p")
+                                          "ZSUBSCRIBED", "ZARTWORKTEMPLATEURL", "ZIMAGEURL",
+                                          "ZLASTDATEPLAYED", "ZUPDATEDDATE"], alias: "p")
         try rows(database, "SELECT \(showColumns) FROM ZMTPODCAST p ORDER BY p.Z_PK") { row in
             guard let title = row.text(1) else { return }
             let pk = sqlite3_column_int64(row, 0), feedURL = podcastWebURL(row.text(3))
@@ -44,7 +45,8 @@ public struct ApplePodcastsSQLiteImporter: Sendable {
                 .replacingOccurrences(of: "{h}", with: "600").replacingOccurrences(of: "{f}", with: "jpg")
             let show = PodcastShow(id: id, title: title, author: row.text(2) ?? "", feedURL: feedURL,
                                    artworkURL: podcastWebURL(artwork) ?? podcastWebURL(row.text(7)),
-                                   storeCollectionID: collection, isSubscribed: sqlite3_column_int(row, 5) != 0)
+                                   storeCollectionID: collection, isSubscribed: sqlite3_column_int(row, 5) != 0,
+                                   lastUpdated: [row.date(8), row.date(9)].compactMap { $0 }.max())
             shows[pk] = show
             if showIDs.insert(id).inserted { snapshot.shows.append(show) }
         }
@@ -52,8 +54,10 @@ public struct ApplePodcastsSQLiteImporter: Sendable {
         let epColumns = episodes.select(["ZPODCAST", "ZGUID", "ZUUID", "ZTITLE", "ZPUBDATE", "ZPLAYHEAD",
                                          "ZHASBEENPLAYED", "ZWEBPAGEURL", "ZSTORETRACKID"], alias: "e")
         let mediaColumns = media.select(["ZDURATION", "ZREMOTEURL", "ZLOCALURL", "ZPRICETYPE"], alias: "m")
+        let historyColumns = episodes.select(["ZPLAYSTATE", "ZLASTDATEPLAYED", "ZSAVED"], alias: "e")
+        var latest: [String: Date] = [:]
         try rows(database, """
-            SELECT \(epColumns), \(mediaColumns) FROM ZMTEPISODE e
+            SELECT \(epColumns), \(mediaColumns), \(historyColumns) FROM ZMTEPISODE e
             LEFT JOIN ZMTMEDIAENCLOSURE m ON e.ZCURRENTMEDIAENCLOSURE = m.Z_PK ORDER BY e.rowid
             """) { row in
             guard let show = shows[sqlite3_column_int64(row, 0)], let title = row.text(3) else { return }
@@ -65,12 +69,21 @@ public struct ApplePodcastsSQLiteImporter: Sendable {
             let webpage = podcastWebURL(row.text(7))
             let appleURL = Self.appleLink(webpage: webpage, collectionID: show.storeCollectionID, trackID: storeID,
                                           title: title, paid: paid)
+            let publishedAt = row.date(4), lastPlayedAt = row.date(14)
+            if let date = [publishedAt, lastPlayedAt].compactMap({ $0 }).max(),
+               date > latest[show.id, default: .distantPast] { latest[show.id] = date }
             snapshot.episodes.append(PodcastEpisode(
                 id: id, showID: show.id, showTitle: show.title, title: title, audioURL: paid ? nil : remote,
                 localFileURL: paid ? nil : Self.localFile(row.text(11)), artworkURL: show.artworkURL,
-                publishedAt: row.number(4).map(Date.init(timeIntervalSinceReferenceDate:)),
+                publishedAt: publishedAt,
                 duration: max(0, row.number(9) ?? 0), playhead: max(0, row.number(5) ?? 0),
-                isPlayed: sqlite3_column_int(row, 6) != 0, isSubscriberOnly: paid, applePodcastsURL: appleURL))
+                isPlayed: row.number(13).map { $0 == 0 } ?? (sqlite3_column_int(row, 6) != 0),
+                isSubscriberOnly: paid, applePodcastsURL: appleURL,
+                lastPlayedAt: lastPlayedAt, isSaved: sqlite3_column_int(row, 15) != 0))
+        }
+        for i in snapshot.shows.indices {
+            let show = snapshot.shows[i]
+            snapshot.shows[i].lastUpdated = [show.lastUpdated, latest[show.id]].compactMap { $0 }.max()
         }
         return snapshot
     }
@@ -136,6 +149,7 @@ private extension OpaquePointer {
         let string = String(cString: value).trimmingCharacters(in: .whitespacesAndNewlines)
         return string.isEmpty ? nil : string
     }
+    func date(_ column: Int32) -> Date? { number(column).map(Date.init(timeIntervalSinceReferenceDate:)) }
     func number(_ column: Int32) -> Double? {
         guard sqlite3_column_type(self, column) != SQLITE_NULL else { return nil }
         let value = sqlite3_column_double(self, column)

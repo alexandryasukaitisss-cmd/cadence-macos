@@ -274,14 +274,14 @@ private struct PodcastSettingsView: View {
             Section {
                 LabeledContent(L("Подписки", "Subscribed shows"), value: String(model.podcastSnapshot.shows.filter(\.isSubscribed).count))
                     .monospacedDigit()
-                Button(L("Импорт из Apple Podcasts", "Import from Apple Podcasts")) { model.importApplePodcasts() }
+                Button(L("Синхронизировать из Apple Podcasts", "Sync from Apple Podcasts")) { model.importApplePodcasts() }
                 Button(L("Обновить RSS", "Refresh RSS")) { model.refreshPodcasts() }
                 if let toast = model.toast { Text(toast.text).foregroundStyle(.secondary) }
             } header: {
                 Text(L("Подкасты", "Podcasts"))
             } footer: {
-                Text(L("Импорт читает медиатеку Apple Podcasts один раз и ничего в ней не меняет.",
-                       "Import reads your Apple Podcasts library once and never changes it."))
+                Text(L("При первом запуске с пустой медиатекой Cadence читает историю из Apple Podcasts. Повторная синхронизация не меняет базу Apple.",
+                       "An empty Cadence library loads Apple Podcasts history automatically. Sync reads the Apple library without changing it."))
             }
             .disabled(model.isUpdatingPodcasts)
         }

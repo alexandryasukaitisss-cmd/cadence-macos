@@ -147,7 +147,7 @@ struct CadenceCommands: Commands {
         CommandMenu(L("Переход", "Navigate")) {
             Button(L("Главная", "Home")) { model.selectMusic(.home) }
                 .keyboardShortcut("1", modifiers: .command)
-            Button(L("Подкасты", "Podcasts")) { model.selectSource(.podcasts) }
+            Button(L("Подкасты", "Podcasts")) { model.selectMusic(.podcasts) }
                 .keyboardShortcut("2", modifiers: .command)
 
             Divider()

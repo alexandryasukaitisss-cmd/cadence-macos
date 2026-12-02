@@ -121,6 +121,10 @@ final class AppModel: ObservableObject {
 
         playback.podcast.onProgressSaved = { [weak self] id, position, duration, played in
             guard let self, let i = self.podcastSnapshot.episodes.firstIndex(where: { $0.id == id }) else { return }
+            let previous = self.podcastSnapshot.episodes[i]
+            if (position > 0 && position != previous.playhead) || (played && !previous.isPlayed) {
+                self.podcastSnapshot.episodes[i].lastPlayedAt = Date()
+            }
             self.podcastSnapshot.episodes[i].playhead = position
             self.podcastSnapshot.episodes[i].duration = duration
             self.podcastSnapshot.episodes[i].isPlayed = played
@@ -171,6 +175,10 @@ final class AppModel: ObservableObject {
         Task {
             do {
                 podcastSnapshot = try await playback.store.snapshot()
+                if DebugSupport.fixtureDirectory == nil, podcastSnapshot.shows.isEmpty {
+                    try await playback.store.importApplePodcastsIfEmpty()
+                    podcastSnapshot = try await playback.store.snapshot()
+                }
                 // Opt-in screenshot fixtures never request external audio or start Music.
                 if let fixture = DebugSupport.fixtureDirectory, DebugSupport.autoplayPodcast,
                    let episode = podcastSnapshot.episodes.first(where: { episode in
@@ -673,7 +681,7 @@ final class AppModel: ObservableObject {
             showCount = after.shows.count - before.shows.count
         }) {
             let paid = added.filter(\.isSubscriberOnly).count
-            self.showToast(added.isEmpty && showCount == 0 ? L("Нет новых подкастов для импорта.", "No new podcasts to import.") :
+            self.showToast(added.isEmpty && showCount == 0 ? L("История синхронизирована с Apple Podcasts.", "Listening history synced from Apple Podcasts.") :
                 L("Добавлено шоу: \(showCount). Выпуски: \(added.count-paid) публичных, \(paid) только в Apple Podcasts.",
                   "Added \(showCount) shows. Episodes: \(added.count-paid) public, \(paid) Apple Podcasts only."))
         }
@@ -711,7 +719,18 @@ final class AppModel: ObservableObject {
     }
     func playEpisode(_ episode: PodcastEpisode) {
         guard !episode.isSubscriberOnly else { return }
-        playback.playNow(.podcast(episode), context: episode.showTitle)
+        guard episode.isPlayed && episode.playhead > 0 else {
+            playback.playNow(.podcast(episode), context: episode.showTitle)
+            return
+        }
+        guard !isUpdatingPodcasts else { return }
+        playback.suspendForProgressEdit(episodeID: episode.id, position: 0)
+        podcastAction({ store in
+            try await self.playback.podcast.flushProgress()
+            try await store.updateProgress(episodeID: episode.id, position: 0, duration: episode.duration, isPlayed: false)
+        }) {
+            self.playback.playNow(.podcast(episode), context: episode.showTitle)
+        }
     }
     func playEpisodeNext(_ episode: PodcastEpisode) {
         if !episode.isSubscriberOnly { playback.playNext(.podcast(episode)) }

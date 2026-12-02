@@ -8,7 +8,7 @@
 
 <p align="center"><a href="https://github.com/alexandryasukaitisss-cmd/cadence-macos/actions/workflows/ci.yml"><img src="https://github.com/alexandryasukaitisss-cmd/cadence-macos/actions/workflows/ci.yml/badge.svg" alt="ci"></a></p>
 
-Version **0.4.1** · macOS 14 or newer. Browse your Music library without launching Music.app. Play a podcast in Cadence, interrupt it with a song, and return to the episode at its saved position.
+Version **0.4.2** · macOS 14 or newer. Browse your Music library without launching Music.app. Play a podcast in Cadence, interrupt it with a song, and return to the episode at its saved position.
 
 Русская версия: [README.ru.md](README.ru.md).
 
@@ -20,7 +20,7 @@ Version **0.4.1** · macOS 14 or newer. Browse your Music library without launch
 brew install --cask alexandryasukaitisss-cmd/tap/cadence
 ```
 
-Or download `Cadence-0.4.1-macos-arm64.zip` from [GitHub Releases](https://github.com/alexandryasukaitisss-cmd/cadence-macos/releases/latest), unzip, and move `Cadence.app` to `/Applications`.
+Or download `Cadence-0.4.2-macos-arm64.zip` from [GitHub Releases](https://github.com/alexandryasukaitisss-cmd/cadence-macos/releases/latest), unzip, and move `Cadence.app` to `/Applications`.
 
 > [!NOTE]
 > **First launch on macOS (not Apple-notarized):** Prebuilt releases are ad-hoc signed, so macOS Gatekeeper will show *"Apple could not verify 'Cadence' is free of malware"* on first launch. To open it once:
@@ -40,7 +40,7 @@ A matched local song plays; albums and artists open in your library. Other music
 - **One workspace.** Home has quick-access tiles and episodes to continue. The sidebar shows covers and four category filters; click the active filter again to show everything. The 50-point top bar has back/forward history and live search across the library, subscriptions, Apple Music and Apple Podcasts.
 - **Library and artwork without a Music launch.** Cadence reads both through `iTunesLibrary.framework` (`ITLibrary`). A local snapshot and cached covers are available between launches.
 - **One mixed queue.** Open **Queue | Recent** with `⌘U`. Add songs and episodes, change their order, or interrupt a podcast with a song and return. The player bar takes its tint from the cover and switches to skip and speed controls for podcasts.
-- **Native podcasts.** Subscribe by RSS or from search. Cadence plays public audio with `AVPlayer` and saves episode progress locally. The optional Apple Podcasts import reads `MTLibrary.sqlite` without changing it. Subscriber-only episodes have an explicit **Open in Apple Podcasts** action.
+- **Native podcasts.** Subscribe by RSS or from search. Cadence plays public audio with `AVPlayer` and saves episode progress locally. Open **Podcasts** in the sidebar (⌘2) to resume episodes, browse unplayed releases, revisit played history, or find shows you listened to without following. Subscriber-only episodes have an explicit **Open in Apple Podcasts** action.
 - **Side A and keyboard controls.** Build a sequence of whole songs for the time you have. Use `⌘F` or `⌘K` for search, `⌘⇧K` for the command palette and `⌘⇧M` for the mini-player. Menu-bar controls, Russian/English settings and the in-app GitHub updater remain available.
 
 ## What is not in this release
@@ -82,7 +82,7 @@ xattr -dr com.apple.quarantine build/Cadence.app
 
 You can skip connecting Music during onboarding and still browse the library. Music playback requires permission to control Music.app. If you previously denied it, change **System Settings → Privacy & Security → Automation**, then connect Music again.
 
-Cadence keeps its music snapshot, artwork cache, subscriptions and listening progress in `~/Library/Application Support/Cadence/`. Importing from Apple Podcasts is optional and is not a continuous sync. Catalog searches contact Apple; refreshing feeds and playing remote episodes contact the feed or audio host. Cadence has no account or telemetry and does not ask for your Apple Account password.
+Cadence keeps its music snapshot, artwork cache, subscriptions and listening progress in `~/Library/Application Support/Cadence/`. If the podcast library is empty and has not been imported before, Cadence reads the local Apple Podcasts database (`MTLibrary.sqlite`) when available. Choose **Sync from Apple Podcasts** to refresh an earlier import. Cadence never writes to the Apple database or continuously syncs it. Catalog searches contact Apple; refreshing feeds and playing remote episodes contact the feed or audio host. Cadence has no account or telemetry and does not ask for your Apple Account password.
 
 ## Tests
 

@@ -17,7 +17,7 @@ struct MusicHomeView: View {
                 }
                 let continuing = model.podcastSnapshot.episodes.filter {
                     !$0.isPlayed && $0.playhead > 5 && !$0.isSubscriberOnly && ($0.audioURL != nil || $0.localFileURL != nil)
-                }.sorted { ($0.publishedAt ?? .distantPast) > ($1.publishedAt ?? .distantPast) }
+                }.sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }
                 if !continuing.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(L("Продолжить подкасты", "Continue listening")).font(.title3.bold()).accessibilityAddTraits(.isHeader)
@@ -32,7 +32,7 @@ struct MusicHomeView: View {
                     SectionTitle(title: L("Ваши подкасты", "Your podcasts"), actionTitle: L("Все подкасты", "All podcasts")) {
                         model.selectMusic(.podcasts)
                     }
-                    let shows = model.podcastSnapshot.shows.filter(\.isSubscribed)
+                    let shows = model.podcastSnapshot.visibleShows
                     if shows.isEmpty {
                         ViewThatFits(in: .horizontal) {
                             HStack { addPrompt; Spacer(); PodcastActionsView(showsRefresh: false) }
@@ -46,7 +46,7 @@ struct MusicHomeView: View {
                                         VStack(alignment: .leading, spacing: 6) {
                                             ShellCover(entry: .show(show), size: 112)
                                             Text(show.title).fontWeight(.semibold).lineLimit(2)
-                                            Text(show.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                            Text(ShellEntry.show(show).subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                         }.frame(width: 112, alignment: .leading)
                                     }.buttonStyle(.plain)
                                 }
@@ -97,7 +97,7 @@ struct MusicHomeView: View {
     }
 
     private var quickEntries: [ShellEntry] {
-        let shows = model.podcastSnapshot.shows.filter(\.isSubscribed).sorted { $0.isPinned && !$1.isPinned }.map(ShellEntry.show)
+        let shows = model.podcastSnapshot.visibleShows.map(ShellEntry.show)
         let libraryPlaylists = model.library?.userPlaylists ?? []
         let pinned = libraryPlaylists.first(where: \.isFavoriteSongs) ?? model.library?.generatedFavorites
         let playlists = libraryPlaylists.lazy.filter { !$0.isFavoriteSongs }.prefix(8).map(ShellEntry.playlist)

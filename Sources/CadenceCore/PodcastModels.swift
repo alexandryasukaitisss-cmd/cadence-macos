@@ -51,6 +51,8 @@ public struct PodcastEpisode: Identifiable, Hashable, Codable, Sendable {
     public var playhead: Double
     public var isPlayed: Bool
     public var isSubscriberOnly: Bool
+    public var lastPlayedAt: Date?
+    public var isSaved: Bool
     public var applePodcastsURL: URL?
 
     public init(
@@ -67,7 +69,9 @@ public struct PodcastEpisode: Identifiable, Hashable, Codable, Sendable {
         playhead: Double = 0,
         isPlayed: Bool = false,
         isSubscriberOnly: Bool = false,
-        applePodcastsURL: URL? = nil
+        applePodcastsURL: URL? = nil,
+        lastPlayedAt: Date? = nil,
+        isSaved: Bool = false
     ) {
         self.id = id
         self.showID = showID
@@ -82,13 +86,56 @@ public struct PodcastEpisode: Identifiable, Hashable, Codable, Sendable {
         self.playhead = playhead
         self.isPlayed = isPlayed
         self.isSubscriberOnly = isSubscriberOnly
+        self.lastPlayedAt = lastPlayedAt
+        self.isSaved = isSaved
         self.applePodcastsURL = applePodcastsURL
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try values.decode(String.self, forKey: .id),
+            showID: try values.decode(String.self, forKey: .showID),
+            showTitle: try values.decode(String.self, forKey: .showTitle),
+            title: try values.decode(String.self, forKey: .title),
+            summary: try values.decode(String.self, forKey: .summary),
+            audioURL: try values.decodeIfPresent(URL.self, forKey: .audioURL),
+            localFileURL: try values.decodeIfPresent(URL.self, forKey: .localFileURL),
+            artworkURL: try values.decodeIfPresent(URL.self, forKey: .artworkURL),
+            publishedAt: try values.decodeIfPresent(Date.self, forKey: .publishedAt),
+            duration: try values.decode(Double.self, forKey: .duration),
+            playhead: try values.decode(Double.self, forKey: .playhead),
+            isPlayed: try values.decode(Bool.self, forKey: .isPlayed),
+            isSubscriberOnly: try values.decode(Bool.self, forKey: .isSubscriberOnly),
+            applePodcastsURL: try values.decodeIfPresent(URL.self, forKey: .applePodcastsURL),
+            lastPlayedAt: try values.decodeIfPresent(Date.self, forKey: .lastPlayedAt),
+            isSaved: try values.decodeIfPresent(Bool.self, forKey: .isSaved) ?? false
+        )
     }
 }
 
 public struct PodcastLibrarySnapshot: Hashable, Codable, Sendable {
     public var shows: [PodcastShow]
     public var episodes: [PodcastEpisode]
+
+    /// Even an undated played episode is history. Only empty, unfollowed shows stay hidden.
+    public var visibleShows: [PodcastShow] {
+        let represented = Set(episodes.map(\.showID))
+        var recent: [String: Date] = [:]
+        for episode in episodes {
+            if let date = episode.lastPlayedAt, date > recent[episode.showID, default: .distantPast] {
+                recent[episode.showID] = date
+            }
+        }
+        return shows.filter { $0.isSubscribed || represented.contains($0.id) }.sorted {
+            if $0.isPinned != $1.isPinned { return $0.isPinned }
+            if $0.isSubscribed != $1.isSubscribed { return $0.isSubscribed }
+            let lhs = recent[$0.id] ?? .distantPast, rhs = recent[$1.id] ?? .distantPast
+            if lhs != rhs { return lhs > rhs }
+            let order = $0.title.localizedStandardCompare($1.title)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
 
     public init(
         shows: [PodcastShow] = [],

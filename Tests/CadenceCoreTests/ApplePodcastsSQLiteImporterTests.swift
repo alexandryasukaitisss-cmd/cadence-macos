@@ -21,6 +21,46 @@ final class ApplePodcastsSQLiteImporterTests: XCTestCase {
         }
     }
 
+    func testModernHistoryAndVisibility() throws {
+        try withDirectory { directory in
+            let url = directory.appendingPathComponent("modern.sqlite")
+            var db: OpaquePointer?
+            XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+            defer { sqlite3_close(db) }
+            let sql = """
+            CREATE TABLE ZMTPODCAST (Z_PK INTEGER PRIMARY KEY, ZTITLE, ZSUBSCRIBED, ZLASTDATEPLAYED, ZUPDATEDDATE);
+            CREATE TABLE ZMTEPISODE (ZPODCAST, ZUUID, ZTITLE, ZCURRENTMEDIAENCLOSURE, ZPLAYHEAD, ZHASBEENPLAYED, ZPLAYSTATE, ZLASTDATEPLAYED, ZSAVED, ZPUBDATE);
+            CREATE TABLE ZMTMEDIAENCLOSURE (Z_PK INTEGER PRIMARY KEY);
+            INSERT INTO ZMTPODCAST VALUES (1,'History',0,80,40),(2,'Legacy history',0,NULL,NULL),(3,'Empty',0,NULL,NULL),(4,'Following',1,NULL,120);
+            INSERT INTO ZMTEPISODE VALUES
+              (1,'a','Played',NULL,0,NULL,0,60,1,16),
+              (1,'b','Resume',NULL,1373.5,NULL,1,90,0,24),
+              (1,'c','New',NULL,0,NULL,2,NULL,NULL,32),
+              (2,'d','Legacy',NULL,0,1,NULL,NULL,NULL,48);
+            """
+            XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK, String(cString: sqlite3_errmsg(db)))
+            let snapshot = try ApplePodcastsSQLiteImporter(databaseURL: url).load()
+            XCTAssertEqual(snapshot.episodes.map(\.isPlayed), [true, false, false, true])
+            XCTAssertEqual(snapshot.episodes.map(\.isSaved), [true, false, false, false])
+            XCTAssertEqual(snapshot.episodes[1].playhead, 1373.5)
+            XCTAssertEqual(snapshot.episodes[0].lastPlayedAt, Date(timeIntervalSinceReferenceDate: 60))
+            XCTAssertNil(snapshot.episodes[2].lastPlayedAt)
+            XCTAssertEqual(snapshot.visibleShows.map(\.title), ["Following", "History", "Legacy history"])
+            XCTAssertEqual(snapshot.visibleShows.map(\.lastUpdated), [120, 90, 48].map { Date(timeIntervalSinceReferenceDate: $0) })
+            var pinned = snapshot
+            pinned.shows[1].isPinned = true
+            XCTAssertEqual(pinned.visibleShows.first?.title, "Legacy history")
+        }
+    }
+
+    func testEpisodeCacheWithoutListeningMetadataStillDecodes() throws {
+        let episode = PodcastEpisode(id: "e", showID: "s", showTitle: "Show", title: "Test")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(episode)) as? [String: Any])
+        json.removeValue(forKey: "isSaved")
+        json.removeValue(forKey: "lastPlayedAt")
+        XCTAssertEqual(try JSONDecoder().decode(PodcastEpisode.self, from: JSONSerialization.data(withJSONObject: json)), episode)
+    }
+
     func testReadOnlyJoinClassificationAndCoreDataEpoch() throws {
         try withDirectory { directory in
             let dbURL = directory.appendingPathComponent("MTLibrary.sqlite")

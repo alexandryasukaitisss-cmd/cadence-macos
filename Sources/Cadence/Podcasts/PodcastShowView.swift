@@ -4,6 +4,8 @@ import SwiftUI
 
 struct PodcastEpisodeRow: View {
     let episode: PodcastEpisode
+    var showContext = false
+    var showsMarkUnplayed = false
     @EnvironmentObject private var model: AppModel
 
     private var playable: Bool { !episode.isSubscriberOnly && (episode.audioURL != nil || episode.localFileURL != nil) }
@@ -14,12 +16,17 @@ struct PodcastEpisodeRow: View {
             PodcastArt(url: episode.artworkURL, seed: episode.showID, size: 44)
             VStack(alignment: .leading, spacing: 4) {
                 Text(episode.title).font(.headline).lineLimit(2)
+                if showContext {
+                    Text(episode.showTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
                 HStack(spacing: 6) {
-                    if let date = episode.publishedAt { Text(date, style: .date) }
+                    if episode.isPlayed, let listened = episode.lastPlayedAt {
+                        Text(L("Прослушано: ", "Listened: ") + listened.formatted(date: .abbreviated, time: .omitted))
+                    } else if let date = episode.publishedAt { Text(date, style: .date) }
                     if episode.duration > 0 { Text(episode.duration.musicDurationText) }
-                    if episode.isPlayed {
+                    if episode.isPlayed && episode.lastPlayedAt == nil {
                         Label(L("Прослушано", "Played"), systemImage: "checkmark")
-                    } else if episode.playhead > 0 && remaining > 0 {
+                    } else if !episode.isPlayed && episode.playhead > 0 && remaining > 0 {
                         Text(L("Осталось ", "Remaining: ") + remaining.musicDurationText)
                     }
                 }
@@ -44,11 +51,19 @@ struct PodcastEpisodeRow: View {
                     }
                 }
             } else if playable {
-                Button { model.playEpisode(episode) } label: { Image(systemName: "play.fill") }
-                    .accessibilityLabel(L("Играть: ", "Play: ") + episode.title)
-                    .help(L("Играть", "Play"))
+                Button { model.playEpisode(episode) } label: { Image(systemName: episode.isPlayed ? "arrow.counterclockwise" : "play.fill") }
+                    .accessibilityLabel(playLabel + ": " + episode.title)
+                    .help(playLabel)
             } else {
                 Text(L("Нет аудио", "Audio unavailable")).font(.caption).foregroundStyle(.secondary)
+            }
+            if showsMarkUnplayed && episode.isPlayed {
+                Button { model.markEpisodePlayed(episode, isPlayed: false) } label: {
+                    Image(systemName: "circle")
+                }
+                .disabled(model.isUpdatingPodcasts)
+                .accessibilityLabel(L("Отметить непрослушанным: ", "Mark unplayed: ") + episode.title)
+                .help(L("Отметить непрослушанным", "Mark unplayed"))
             }
             Menu { actions } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -58,9 +73,14 @@ struct PodcastEpisodeRow: View {
         .contextMenu { actions }
     }
 
+    private var playLabel: String {
+        if episode.isPlayed { return L("Слушать снова", "Replay") }
+        return episode.playhead > 5 ? L("Продолжить слушать", "Resume listening") : L("Играть", "Play")
+    }
+
     @ViewBuilder private var actions: some View {
         if playable {
-            Button(L("Играть", "Play")) { model.playEpisode(episode) }
+            Button(playLabel) { model.playEpisode(episode) }
             Button(L("Играть следующим", "Play Next")) { model.playEpisodeNext(episode) }
             Button(L("Добавить в очередь", "Add to Queue")) { model.enqueueEpisode(episode) }
             Divider()
@@ -78,11 +98,13 @@ struct PodcastShowView: View {
     let show: PodcastShow
     @EnvironmentObject private var model: AppModel
     @State private var expanded = false
-    @State private var unplayed = false
+    private enum Filter { case unplayed, all, played }
+    @State private var filter: Filter = .all
 
     var body: some View {
         let current = model.podcastSnapshot.shows.first { $0.id == show.id } ?? show
-        let episodes = model.podcastSnapshot.episodes.filter { $0.showID == current.id && (!unplayed || !$0.isPlayed) }
+        let allEpisodes = model.podcastSnapshot.episodes.filter { $0.showID == current.id }
+        let episodes = allEpisodes.filter { filter == .all || $0.isPlayed == (filter == .played) }
             .sorted { ($0.publishedAt ?? .distantPast) > ($1.publishedAt ?? .distantPast) }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
@@ -106,31 +128,33 @@ struct PodcastShowView: View {
                 HStack {
                     if current.isSubscribed {
                         Button(L("Отписаться", "Unsubscribe")) { model.unsubscribePodcast(showID: current.id) }
-                        Button(current.isPinned ? L("Открепить", "Unpin") : L("Закрепить", "Pin")) {
-                            model.togglePinPodcast(showID: current.id)
-                        }
                         Button { model.refreshPodcast(showID: current.id) } label: {
                             Label(L("Обновить", "Refresh"), systemImage: "arrow.clockwise")
                         }.disabled(current.feedURL == nil)
                     } else if let url = current.feedURL {
                         Button(L("Подписаться", "Subscribe")) { model.subscribePodcast(feedURL: url) }
                     }
+                    Button(current.isPinned ? L("Открепить", "Unpin") : L("Закрепить", "Pin")) {
+                        model.togglePinPodcast(showID: current.id)
+                    }
                 }.disabled(model.isUpdatingPodcasts)
-                HStack {
-                    Text(L("Выпуски", "Episodes")).font(.title2.bold())
-                    Spacer()
-                    Picker(L("Фильтр выпусков", "Filter episodes"), selection: $unplayed) {
-                        Text(L("Все", "All")).tag(false)
-                        Text(L("Непрослушанные", "Unplayed")).tag(true)
-                    }.pickerStyle(.segmented).fixedSize()
-                }
+                Text(L("Выпуски", "Episodes")).font(.title2.bold())
+                Picker(L("Фильтр выпусков", "Filter episodes"), selection: $filter) {
+                    Text(L("Непрослушанные", "Unplayed")).tag(Filter.unplayed)
+                    Text(L("Все", "All")).tag(Filter.all)
+                    Text(L("Прослушанные", "Played")).tag(Filter.played)
+                }.pickerStyle(.segmented).labelsHidden()
+                .accessibilityLabel(L("Фильтр выпусков", "Filter episodes"))
                 if episodes.isEmpty {
-                    Text(unplayed ? L("Непрослушанных выпусков нет.", "No unplayed episodes.") :
+                    Text(filter == .played ? L("Прослушанных выпусков нет.", "No played episodes.") : filter == .unplayed ? L("Непрослушанных выпусков нет.", "No unplayed episodes.") :
                             L("Выпусков пока нет.", "No episodes yet.")).foregroundStyle(.secondary)
                 }
                 ForEach(episodes) { PodcastEpisodeRow(episode: $0) }
             }.padding(24)
         }
-        .onChange(of: show.id) { _, _ in expanded = false; unplayed = false }
+        .onChange(of: show.id, initial: true) { _, _ in
+            expanded = false
+            filter = allEpisodes.contains { !$0.isPlayed } ? .unplayed : .all
+        }
     }
 }

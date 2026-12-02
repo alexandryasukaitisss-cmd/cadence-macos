@@ -11,7 +11,23 @@ public actor NativePodcastStore {
         var shows: [PodcastShow] = []
         var episodes: [PodcastEpisode] = []
         var importedAppleLibrary: Bool?
+        // Dirty since the last sync, including IDs written by v0.4.0/v0.4.1.
         var savedProgressIDs: Set<String>?
+        var protectedAppleStates: [String: ListeningState]?
+    }
+
+    /// The Apple state we declined to apply because a local edit won. Repeating
+    /// the same import must not undo that decision; a later Apple edit can sync.
+    private struct ListeningState: Codable, Equatable {
+        let playhead: Double
+        let isPlayed: Bool
+        let lastPlayedAt: Date?
+
+        init(_ episode: PodcastEpisode) {
+            playhead = episode.playhead
+            isPlayed = episode.isPlayed
+            lastPlayedAt = episode.lastPlayedAt
+        }
     }
 
     public static let defaultURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -52,7 +68,11 @@ public actor NativePodcastStore {
         guard let i = data.episodes.firstIndex(where: { $0.id == episodeID }) else { throw StoreError.unknownEpisode(episodeID) }
         if duration > 0 { data.episodes[i].duration = duration }
         let limit = data.episodes[i].duration
-        data.episodes[i].playhead = limit > 0 ? min(position, limit) : position
+        let playhead = limit > 0 ? min(position, limit) : position
+        if (playhead > 0 && playhead != data.episodes[i].playhead) || (isPlayed && !data.episodes[i].isPlayed) {
+            data.episodes[i].lastPlayedAt = Date()
+        }
+        data.episodes[i].playhead = playhead
         data.episodes[i].isPlayed = isPlayed
         if data.savedProgressIDs == nil { data.savedProgressIDs = [] }
         data.savedProgressIDs?.insert(episodeID)
@@ -137,13 +157,29 @@ public actor NativePodcastStore {
         return failures
     }
 
-    /// Never invoked implicitly. The success marker is committed with the imported data.
+    /// Optional bootstrap only. A missing Apple library is normal on a clean Mac.
+    public func importApplePodcastsIfEmpty(from importer: ApplePodcastsSQLiteImporter = .init()) throws {
+        let data = try read()
+        guard data.shows.isEmpty, data.importedAppleLibrary != true else { return }
+        do { try importApplePodcasts(importer) }
+        catch ApplePodcastsSQLiteImporter.ImportError.missingFile { return }
+    }
+
+    /// Manual sync also repairs existing pre-v0.4.2 imports. Cadence owns pins
+    /// and subscription choices for shows that already exist in its library.
     public func importApplePodcasts(_ importer: ApplePodcastsSQLiteImporter = .init()) throws {
         var data = try read()
-        guard data.importedAppleLibrary != true else { return }
         let imported = try importer.load()
-        var showIDs = Set(data.shows.map(\.id))
-        for show in imported.shows where showIDs.insert(show.id).inserted { data.shows.append(show) }
+        var indices: [String: Int] = [:]
+        for (i, show) in data.shows.enumerated() { indices[show.id] = i }
+        for show in imported.shows {
+            if let i = indices[show.id] {
+                data.shows[i].lastUpdated = [data.shows[i].lastUpdated, show.lastUpdated].compactMap { $0 }.max()
+            } else {
+                indices[show.id] = data.shows.count
+                data.shows.append(show)
+            }
+        }
         mergeEpisodes(imported.episodes, into: &data, importing: true)
         data.importedAppleLibrary = true
         try commit(data)
@@ -182,10 +218,24 @@ public actor NativePodcastStore {
         for var episode in incoming {
             if let i = indices[episode.id] {
                 let existing = data.episodes[i]
-                if !importing || data.savedProgressIDs?.contains(episode.id) == true || existing.playhead > 0 || existing.isPlayed {
+                let appleState = ListeningState(episode)
+                let dirty = importing && data.savedProgressIDs?.remove(episode.id) != nil
+                let keepProgress = !importing || dirty || data.protectedAppleStates?[episode.id] == appleState
+                if importing {
+                    if keepProgress && ListeningState(existing) != appleState {
+                        if data.protectedAppleStates == nil { data.protectedAppleStates = [:] }
+                        data.protectedAppleStates?[episode.id] = appleState
+                    } else {
+                        data.protectedAppleStates?[episode.id] = nil
+                    }
+                }
+                if keepProgress {
                     episode.playhead = existing.playhead
                     episode.isPlayed = existing.isPlayed
+                    episode.lastPlayedAt = existing.lastPlayedAt ?? episode.lastPlayedAt
                 }
+                // RSS has no Apple saved flag; progress edits never edit this flag.
+                if !importing { episode.isSaved = existing.isSaved }
                 if episode.duration == 0 { episode.duration = existing.duration }
                 // An RSS entry can omit or mislabel the enclosure. Do not lose an
                 // imported entitlement restriction for the same episode identity.
