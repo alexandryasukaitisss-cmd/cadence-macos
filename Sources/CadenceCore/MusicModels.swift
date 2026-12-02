@@ -2,7 +2,7 @@ import Foundation
 
 /// A stable, normalized view of one track in the user's Music library.
 public struct MusicTrack: Codable, Hashable, Identifiable, Sendable {
-    /// The Music.app database ID. Used to address the track through AppleScript.
+    /// Snapshot-local key for playlist membership and artwork. Use persistentID for Music playback.
     public let id: Int
     public let persistentID: String
     public let title: String

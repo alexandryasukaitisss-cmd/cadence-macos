@@ -37,6 +37,7 @@ struct AlbumDetailView: View {
                 }
 
                 header
+                    .contextMenu { CollectionQueueActions(tracks: album.tracks) }
                     .padding(20)
                     .background {
                         ZStack {
@@ -55,7 +56,7 @@ struct AlbumDetailView: View {
                             .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
                     )
 
-                TrackList(tracks: album.tracks, showAlbum: false, showHeader: true)
+                TrackList(tracks: album.tracks, showAlbum: false, showHeader: true, contextTitle: album.title)
                     .cardSurface()
             }
             .padding(.horizontal, 24)
@@ -92,7 +93,7 @@ struct AlbumDetailView: View {
                 }
                 .buttonStyle(.plain)
                 Text(metadata)
-                    .font(.system(size: 11))
+                    .font(.system(size: 11)).monospacedDigit()
                     .foregroundStyle(.tertiary)
                 HStack(spacing: 8) {
                     PillButton(title: "Играть", systemImage: "play.fill") {
@@ -167,7 +168,7 @@ struct ArtistDetailView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Песни")
                             .font(.system(size: 16, weight: .semibold))
-                        TrackList(tracks: Array(artist.tracks.prefix(12)), showAlbum: true, showHeader: false)
+                        TrackList(tracks: Array(artist.tracks.prefix(12)), showAlbum: true, showHeader: false, contextTitle: artist.name)
                             .cardSurface()
                     }
                 }
@@ -194,14 +195,14 @@ struct ArtistDetailView: View {
                     .font(.system(size: 29, weight: .bold))
                     .lineLimit(2)
                 Text("\(RU.albums(artist.albumCount)) · \(RU.tracks(artist.trackCount))")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11.5)).monospacedDigit()
                     .foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     PillButton(title: "Играть", systemImage: "play.fill") {
-                        model.play(tracks: artist.tracks)
+                        model.play(tracks: artist.tracks, context: artist.name)
                     }
                     PillButton(title: "Перемешать", systemImage: "shuffle", filled: false) {
-                        model.play(tracks: artist.tracks, shuffle: true)
+                        model.play(tracks: artist.tracks, shuffle: true, context: artist.name)
                     }
                 }
                 .padding(.top, 4)
@@ -266,6 +267,7 @@ struct PlaylistDetailView: View {
                 }
 
                 header
+                    .contextMenu { CollectionQueueActions(tracks: tracks) }
                     .padding(20)
                     .background {
                         ZStack {
@@ -292,7 +294,7 @@ struct PlaylistDetailView: View {
                     )
                     .frame(height: 220)
                 } else {
-                    TrackList(tracks: tracks, showAlbum: true, showHeader: true)
+                    TrackList(tracks: tracks, showAlbum: true, showHeader: true, contextTitle: playlist.name)
                         .cardSurface()
                 }
             }
@@ -328,14 +330,14 @@ struct PlaylistDetailView: View {
                     .font(.system(size: 29, weight: .bold))
                     .lineLimit(2)
                 Text("\(RU.tracks(tracks.count)) · \(totalDuration.musicDurationText)")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11.5)).monospacedDigit()
                     .foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     PillButton(title: "Играть", systemImage: "play.fill") {
                         model.play(playlist: playlist)
                     }
                     PillButton(title: "Перемешать", systemImage: "shuffle", filled: false) {
-                        model.play(tracks: tracks, shuffle: true)
+                        model.play(tracks: tracks, shuffle: true, context: playlist.name)
                     }
                     Button("Открыть Music") {
                         model.openMusicApp()
@@ -352,5 +354,21 @@ struct PlaylistDetailView: View {
 
     private var totalDuration: TimeInterval {
         tracks.reduce(0) { $0 + $1.duration }
+    }
+}
+
+private struct CollectionQueueActions: View {
+    let tracks: [MusicTrack]
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var playback: PlaybackCoordinator
+    var body: some View {
+        Button(L("Играть следующим", "Play Next")) { for track in tracks.reversed() { model.playTrackNext(track) } }
+        Button(L("В очередь", "Add to Queue")) { for track in tracks { model.enqueueTrack(track) } }
+        if playback.snapshot?.isPodcast == true, let first = tracks.first {
+            Button(L("Сыграть и вернуться к подкасту", "Play and Return to Podcast")) {
+                model.interruptWithTrack(first)
+                for track in tracks.dropFirst().reversed() { model.playTrackNext(track) }
+            }
+        }
     }
 }

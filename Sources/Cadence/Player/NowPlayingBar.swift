@@ -51,7 +51,7 @@ struct NowPlayingBar: View {
                 .padding(.horizontal, 16)
                 .frame(height: Theme.playerHeight)
         }
-        .background(.ultraThinMaterial)
+        .background { PlayerSurface(image: playback.snapshot?.artwork) }
         .onChange(of: playback.snapshot?.position) { _, newValue in
             guard !isSeeking, let newValue else { return }
             seekValue = newValue
@@ -66,7 +66,7 @@ struct NowPlayingBar: View {
         if let snapshot = playback.snapshot {
             HStack(spacing: 18) {
                 trackSummary(snapshot)
-                    .frame(width: 300, alignment: .leading)
+                    .frame(minWidth: 140, idealWidth: 230, maxWidth: 300, alignment: .leading)
 
                 Spacer(minLength: 0)
 
@@ -76,7 +76,7 @@ struct NowPlayingBar: View {
                 Spacer(minLength: 0)
 
                 trailing(snapshot)
-                    .frame(width: 300, alignment: .trailing)
+                    .fixedSize(horizontal: true, vertical: false)
             }
         } else {
             emptyState
@@ -93,7 +93,7 @@ struct NowPlayingBar: View {
                     seed: snapshot.artworkKey,
                     size: 46,
                     cornerRadius: 7,
-                    systemImage: "music.note"
+                    systemImage: snapshot.source.icon
                 )
                 .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
 
@@ -128,46 +128,8 @@ struct NowPlayingBar: View {
 
     private func controls(_ snapshot: NowPlayingSnapshot) -> some View {
         VStack(spacing: 3) {
-            HStack(spacing: 12) {
-                IconButton(
-                    systemName: music.state.shuffle ? "shuffle.circle.fill" : "shuffle",
-                    help: L("Перемешать", "Shuffle"),
-                    size: 26,
-                    accent: music.state.shuffle ? Theme.musicAccent : nil
-                ) {
-                    music.toggleShuffle()
-                }
-                IconButton(systemName: "backward.fill", help: L("Предыдущий трек", "Previous Track"), size: 26) {
-                    playback.previous()
-                }
-
-                Button {
-                    playback.toggle()
-                } label: {
-                    Image(systemName: snapshot.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(snapshot.source.accent, in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help(snapshot.isPlaying ? L("Пауза (⌘⇧P)", "Pause (⌘⇧P)") : L("Играть (⌘⇧P)", "Play (⌘⇧P)"))
-                .accessibilityLabel(snapshot.isPlaying ? L("Пауза", "Pause") : L("Играть", "Play"))
-
-                IconButton(systemName: "forward.fill", help: L("Следующий трек", "Next Track"), size: 26) {
-                    playback.next()
-                }
-                IconButton(
-                    systemName: music.state.repeatMode == "one" ? "repeat.1" : "repeat",
-                    help: L("Повтор", "Repeat"),
-                    size: 26,
-                    accent: music.state.repeatMode == "off" ? nil : Theme.musicAccent
-                ) {
-                    music.cycleRepeat()
-                }
-            }
-            .frame(height: 32)
+            PlayerTransport(snapshot: snapshot)
+                .frame(height: 34)
 
             HStack(spacing: 8) {
                 Text(snapshot.position.musicDurationText)
@@ -188,6 +150,7 @@ struct NowPlayingBar: View {
                 .controlSize(.mini)
                 .tint(snapshot.source.accent)
                 .disabled(!snapshot.canSeek)
+                .accessibilityLabel(L("Позиция воспроизведения", "Playback position"))
 
                 Text(snapshot.duration.musicDurationText)
                     .font(.system(size: 9.5, weight: .medium)).monospacedDigit()
@@ -211,18 +174,22 @@ struct NowPlayingBar: View {
                     in: 0...1
                 )
                 .controlSize(.mini)
-                .frame(width: 72)
+                .frame(width: 62)
+                .accessibilityLabel(L("Громкость", "Volume"))
                 .tint(snapshot.source.accent)
             }
 
-            IconButton(
-                systemName: snapshot.isFavorite ? "heart.fill" : "heart",
-                help: snapshot.isFavorite ? L("Убрать из любимых", "Remove from Favorites") : L("В любимые", "Add to Favorites"),
-                size: 26,
-                accent: snapshot.isFavorite ? Theme.musicAccent : nil
-            ) {
-                playback.toggleFavorite()
+            if !snapshot.isPodcast {
+                IconButton(
+                    systemName: snapshot.isFavorite ? "heart.fill" : "heart",
+                    help: snapshot.isFavorite ? L("Убрать из любимых", "Remove from Favorites") : L("В любимые", "Add to Favorites"),
+                    size: 26,
+                    accent: snapshot.isFavorite ? Theme.musicAccent : nil
+                ) {
+                    playback.toggleFavorite()
+                }
             }
+            queueButton
 
             IconButton(
                 systemName: "pip",
@@ -234,9 +201,11 @@ struct NowPlayingBar: View {
             }
 
             Menu {
-                Button(L("Показать в Music", "Reveal in Music")) { playback.revealCurrentInMusic() }
-                Button(L("Открыть Music", "Open Music")) { model.openMusicApp() }
-                Divider()
+                if !snapshot.isPodcast {
+                    Button(L("Показать в Music", "Reveal in Music")) { playback.revealCurrentInMusic() }
+                    Button(L("Открыть Music", "Open Music")) { model.openMusicApp() }
+                    Divider()
+                }
                 Button(L("Мини-плеер", "Mini Player")) { model.toggleMiniPlayer() }
                 Divider()
                 Button(L("Настройки…", "Settings…")) { model.openSettings() }
@@ -250,8 +219,24 @@ struct NowPlayingBar: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+            .accessibilityLabel(L("Ещё", "More"))
             .help(L("Ещё", "More"))
         }
+    }
+
+    private var queueButton: some View {
+        Button { model.showQueueDrawer.toggle() } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "list.bullet")
+                Text(String(playback.queue.upNext.count)).monospacedDigit()
+            }
+            .font(.caption.bold()).padding(5)
+            .foregroundStyle(model.showQueueDrawer ? Color.accentColor : Color.primary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L("Очередь", "Queue"))
+        .accessibilityValue(L("Далее: \(playback.queue.upNext.count)", "Up next: \(playback.queue.upNext.count)"))
+        .help(L("Показать или скрыть очередь", "Show or hide queue"))
     }
 
     private var emptyState: some View {
@@ -267,6 +252,7 @@ struct NowPlayingBar: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            queueButton
             Button(L("Открыть поиск", "Open Search")) {
                 model.togglePalette()
             }

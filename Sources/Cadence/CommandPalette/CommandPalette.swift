@@ -241,7 +241,6 @@ struct CommandPaletteOverlay: View {
                         shortcut: nil,
                         accent: Theme.musicAccent,
                         action: {
-                            model.selectSource(.music)
                             model.selectMusic(.playlist(playlist.id))
                         }
                     ))
@@ -262,9 +261,8 @@ struct CommandPaletteOverlay: View {
             shortcut: nil,
             accent: Theme.musicAccent,
             action: {
-                model.selectSource(.music)
                 model.searchText = trimmed
-                model.searchAppleMusic()
+                model.focusSearch()
             }
         ))
 
@@ -275,7 +273,7 @@ struct CommandPaletteOverlay: View {
             icon: "mic.fill",
             shortcut: nil,
             accent: Theme.podcastAccent,
-            action: { model.openPodcastSearch(trimmed) }
+            action: { model.searchText = trimmed; model.focusSearch() }
         ))
 
         return Array(result.prefix(22))
@@ -296,7 +294,7 @@ struct CommandPaletteOverlay: View {
             PaletteCommand(
                 id: "next",
                 title: L("Следующий трек", "Next Track"),
-                subtitle: L("Или вперёд на 30 секунд", "Or forward 30 seconds"),
+                subtitle: L("Далее в очереди", "Next in the queue"),
                 icon: "forward.fill",
                 shortcut: "⌘→",
                 accent: nil,
@@ -305,12 +303,14 @@ struct CommandPaletteOverlay: View {
             PaletteCommand(
                 id: "previous",
                 title: L("Предыдущий трек", "Previous Track"),
-                subtitle: L("Или назад на 15 секунд", "Or back 15 seconds"),
+                subtitle: L("Назад по очереди", "Back through the queue"),
                 icon: "backward.fill",
                 shortcut: "⌘←",
                 accent: nil,
                 action: { model.previousTrack() }
             ),
+            PaletteCommand(id: "queue", title: L("Очередь", "Queue"), subtitle: L("Показать или скрыть", "Show or hide"),
+                           icon: "list.bullet", shortcut: "⌘U", accent: nil, action: { model.showQueueDrawer.toggle() }),
             PaletteCommand(
                 id: "mini-player",
                 title: model.showMiniPlayer ? L("Скрыть мини-плеер", "Hide Mini Player") : L("Показать мини-плеер", "Show Mini Player"),
@@ -322,7 +322,7 @@ struct CommandPaletteOverlay: View {
             ),
             PaletteCommand(
                 id: "music",
-                title: "Music",
+                title: L("Главная", "Home"),
                 subtitle: L("Медиатека Apple Music", "Apple Music library"),
                 icon: "music.note",
                 shortcut: "⌘1",
@@ -346,7 +346,6 @@ struct CommandPaletteOverlay: View {
                 shortcut: "⌘3",
                 accent: Theme.musicAccent,
                 action: {
-                    model.selectSource(.music)
                     model.selectMusic(.sideA)
                 }
             ),

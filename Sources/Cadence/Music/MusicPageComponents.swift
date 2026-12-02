@@ -80,14 +80,14 @@ struct TrackList: View {
     private var header: some View {
         HStack(spacing: 10) {
             Color.clear.frame(width: 36)
-            Text("Название")
+            Text(L("Название", "Title"))
                 .frame(maxWidth: .infinity, alignment: .leading)
             if showAlbum {
-                Text("Альбом")
+                Text(L("Альбом", "Album"))
                     .frame(width: 180, alignment: .leading)
             }
             Color.clear.frame(width: 26)
-            Text("Время")
+            Text(L("Время", "Time"))
                 .frame(width: 44, alignment: .trailing)
             Color.clear.frame(width: 26)
         }
@@ -111,12 +111,12 @@ struct TrackRow: View {
     var onPlay: () -> Void
 
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var music: MusicController
     @EnvironmentObject private var artwork: ArtworkStore
+    @EnvironmentObject private var playback: PlaybackCoordinator
     @State private var hovering = false
     @State private var image: NSImage?
 
-    private var isCurrent: Bool { music.state.databaseID == track.id }
+    private var isCurrent: Bool { playback.snapshot?.trackID == track.id }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -127,11 +127,11 @@ struct TrackRow: View {
                     size: 32,
                     cornerRadius: 5
                 )
-                if hovering || (isCurrent && music.state.isPlaying) {
+                if hovering || (isCurrent && (playback.snapshot?.isPlaying == true)) {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(Color.black.opacity(hovering ? 0.38 : 0.24))
                         .frame(width: 32, height: 32)
-                    Image(systemName: isCurrent && music.state.isPlaying ? "speaker.wave.2.fill" : "play.fill")
+                    Image(systemName: isCurrent && (playback.snapshot?.isPlaying == true) ? "speaker.wave.2.fill" : "play.fill")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(.white)
                 }
@@ -165,7 +165,7 @@ struct TrackRow: View {
                     Image(systemName: "heart.fill")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(Theme.musicAccent)
-                        .help("В любимых")
+                        .help(L("В любимых", "Favorite"))
                 } else {
                     Color.clear
                 }
@@ -178,13 +178,7 @@ struct TrackRow: View {
                 .frame(width: 44, alignment: .trailing)
 
             Menu {
-                Button("Играть") { model.play(track: track) }
-                Button("Показать в Music") { model.reveal(track: track) }
-                Divider()
-                Button("Скопировать название") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString("\(track.title) — \(track.displayArtist)", forType: .string)
-                }
+                trackActions
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 11, weight: .semibold))
@@ -193,6 +187,7 @@ struct TrackRow: View {
                     .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
+            .accessibilityLabel(L("Действия: \(track.title)", "Actions: \(track.title)"))
             .menuIndicator(.hidden)
             .fixedSize()
         }
@@ -205,21 +200,28 @@ struct TrackRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture(count: 2, perform: onPlay)
-        .contextMenu {
-            Button("Играть") { model.play(track: track) }
-            Button("Показать в Music") { model.reveal(track: track) }
-            Divider()
-            Button("Скопировать название") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString("\(track.title) — \(track.displayArtist)", forType: .string)
-            }
-        }
+        .contextMenu { trackActions }
         .task(id: "\(track.artworkKey)-\(artwork.revision)") {
             image = await artwork.image(forAlbumKey: track.artworkKey, trackID: track.id)
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("\(track.title), \(track.displayArtist), \(track.displayAlbum), \(track.duration.musicDurationText)")
-        .accessibilityAction(named: "Играть", onPlay)
+        .accessibilityAction(named: Text(L("Играть", "Play")), onPlay)
+    }
+
+    @ViewBuilder private var trackActions: some View {
+        Button(L("Играть", "Play"), action: onPlay)
+        Button(L("Играть следующим", "Play Next")) { model.playTrackNext(track) }
+        Button(L("В очередь", "Add to Queue")) { model.enqueueTrack(track) }
+        if playback.snapshot?.isPodcast == true {
+            Button(L("Сыграть и вернуться к подкасту", "Play and Return to Podcast")) { model.interruptWithTrack(track) }
+        }
+        Divider()
+        Button(L("Показать в Music", "Reveal in Music")) { model.reveal(track: track) }
+        Button(L("Скопировать название", "Copy Title")) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("\(track.title) — \(track.displayArtist)", forType: .string)
+        }
     }
 
     private var rowBackground: Color {
@@ -460,7 +462,7 @@ struct CatalogResultRow: View {
                     .lineLimit(1)
                     .frame(maxWidth: 180, alignment: .trailing)
             }
-            Button("Открыть в Music", action: open)
+            Button(L("Открыть в Music", "Open in Music"), action: open)
                 .buttonStyle(.borderless)
                 .font(.system(size: 11, weight: .medium))
         }

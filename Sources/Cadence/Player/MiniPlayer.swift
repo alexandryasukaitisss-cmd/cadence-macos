@@ -94,7 +94,8 @@ private struct MiniPlayerView: View {
         }
         .id(appLanguageRaw)
         .frame(width: 386, height: 118)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background { PlayerSurface(image: playback.snapshot?.artwork) }
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
@@ -141,25 +142,8 @@ private struct MiniPlayerView: View {
 
                 Spacer(minLength: 4)
 
-                HStack(spacing: 6) {
-                    IconButton(systemName: "backward.fill", help: L("Предыдущий", "Previous"), size: 24) {
-                        playback.previous()
-                    }
-                    Button {
-                        playback.toggle()
-                    } label: {
-                        Image(systemName: snapshot.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 30, height: 30)
-                            .background(snapshot.source.accent, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(snapshot.isPlaying ? L("Пауза", "Pause") : L("Играть", "Play"))
-                    IconButton(systemName: "forward.fill", help: L("Следующий", "Next"), size: 24) {
-                        playback.next()
-                    }
-                }
+                PlayerTransport(snapshot: snapshot, compact: true)
+                    .padding(.top, 14)
             }
             .padding(.horizontal, 10)
             .padding(.top, 12)

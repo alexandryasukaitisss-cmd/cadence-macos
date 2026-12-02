@@ -1,264 +1,183 @@
-import AppKit
 import CadenceCore
 import SwiftUI
 
 struct MusicHomeView: View {
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var artwork: ArtworkStore
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                header
-                if let library = model.library {
-                    let featured = library.recentlyAddedAlbums.first(where: { $0.trackCount >= 4 })
-                        ?? library.albums.max(by: { $0.trackCount < $1.trackCount })
-                        ?? library.recentlyAddedAlbums.first
-                    if let featured {
-                        HeroAlbumCard(album: featured)
+            LazyVStack(alignment: .leading, spacing: 24) {
+                Text(greeting).font(.system(size: 28, weight: .bold)).accessibilityAddTraits(.isHeader)
+                let entries = quickEntries
+                if !entries.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        quickGrid(entries, columns: 4).frame(minWidth: 650)
+                        quickGrid(entries, columns: 2)
                     }
-
-                    let recent = Array(library.recentlyAddedAlbums.prefix(8))
-                    if !recent.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            SectionTitle(title: "Недавно добавленные", actionTitle: "Все альбомы") {
-                                model.selectMusic(.albums)
+                }
+                let continuing = model.podcastSnapshot.episodes.filter {
+                    !$0.isPlayed && $0.playhead > 5 && !$0.isSubscriberOnly && ($0.audioURL != nil || $0.localFileURL != nil)
+                }.sorted { ($0.publishedAt ?? .distantPast) > ($1.publishedAt ?? .distantPast) }
+                if !continuing.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(L("Продолжить подкасты", "Continue listening")).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(continuing.prefix(8)) { episode in resumeCard(episode) }
                             }
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(alignment: .top, spacing: 18) {
-                                    ForEach(recent) { album in
-                                        AlbumCard(album: album)
-                                    }
+                        }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionTitle(title: L("Ваши подкасты", "Your podcasts"), actionTitle: L("Все подкасты", "All podcasts")) {
+                        model.selectMusic(.podcasts)
+                    }
+                    let shows = model.podcastSnapshot.shows.filter(\.isSubscribed)
+                    if shows.isEmpty {
+                        ViewThatFits(in: .horizontal) {
+                            HStack { addPrompt; Spacer(); PodcastActionsView(showsRefresh: false) }
+                            VStack(alignment: .leading, spacing: 8) { addPrompt; PodcastActionsView(showsRefresh: false) }
+                        }.padding(12).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(alignment: .top, spacing: 16) {
+                                ForEach(shows) { show in
+                                    Button { model.selectMusic(.podcastShow(show.id)) } label: {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            ShellCover(entry: .show(show), size: 112)
+                                            Text(show.title).fontWeight(.semibold).lineLimit(2)
+                                            Text(show.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        }.frame(width: 112, alignment: .leading)
+                                    }.buttonStyle(.plain)
                                 }
-                                .padding(.vertical, 4)
-                            }
+                            }.padding(.vertical, 2)
                         }
                     }
-
-                    let frequent = Array(library.frequentlyPlayed.prefix(6))
-                    if !frequent.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            SectionTitle(title: "Часто играет", actionTitle: "Все песни") {
-                                model.selectMusic(.songs)
-                            }
-                            TrackList(tracks: frequent, showAlbum: false, showHeader: false)
-                                .cardSurface()
-                        }
-                    }
-
-                    if !library.favoriteTracks.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            SectionTitle(title: "Любимые песни", actionTitle: "Все песни") {
-                                model.selectMusic(.songs)
-                            }
-                            TrackList(tracks: Array(library.favoriteTracks.prefix(5)), showAlbum: false, showHeader: false)
-                                .cardSurface()
-                        }
-                    }
-
-                    if !library.userPlaylists.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            SectionTitle(title: "Плейлисты", actionTitle: "Все плейлисты") {
-                                model.selectMusic(.playlists)
-                            }
-                            PlaylistGrid(playlists: Array(library.userPlaylists.prefix(5)))
-                        }
-                    }
-                } else {
-                    libraryPlaceholder
                 }
+                if let library = model.library {
+                    if !library.recentlyAddedAlbums.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            SectionTitle(title: L("Недавно добавленные альбомы", "Recently added albums"),
+                                         actionTitle: L("Все альбомы", "All albums")) { model.selectMusic(.albums) }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                LazyHStack(alignment: .top, spacing: 16) {
+                                    ForEach(library.recentlyAddedAlbums.prefix(12)) { AlbumCard(album: $0) }
+                                }
+                            }
+                        }
+                    }
+                    shelf(L("Часто играет", "Frequently played"), tracks: Array(library.frequentlyPlayed.prefix(6)))
+                    shelf(L("Любимые песни", "Favorite songs"), tracks: Array(library.favoriteTracks.prefix(6)))
+                    if library.songs.isEmpty { emptyMusic }
+                } else if model.libraryStatus == .loading {
+                    ProgressView(L("Читаем медиатеку…", "Reading your music library…"))
+                } else { emptyMusic }
+            }
+            .padding(22).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var addPrompt: some View {
+        Text(L("Подпишитесь по RSS или импортируйте подписки.", "Add an RSS feed or import your subscriptions."))
+            .font(.callout).foregroundStyle(.secondary)
+    }
+    private var emptyMusic: some View {
+        HStack {
+            Text(L("В медиатеке нет песен.", "No songs in your library.")).foregroundStyle(.secondary)
+            Spacer()
+            Button(L("Обновить", "Refresh")) { Task { await model.refreshLibrary() } }.disabled(model.isRefreshingLibrary)
+        }
+    }
+    private var greeting: String {
+        switch Calendar.current.component(.hour, from: Date()) {
+        case 5..<12: return L("Доброе утро", "Good morning")
+        case 12..<18: return L("Добрый день", "Good afternoon")
+        default: return L("Добрый вечер", "Good evening")
+        }
+    }
+
+    private var quickEntries: [ShellEntry] {
+        let shows = model.podcastSnapshot.shows.filter(\.isSubscribed).sorted { $0.isPinned && !$1.isPinned }.map(ShellEntry.show)
+        let libraryPlaylists = model.library?.userPlaylists ?? []
+        let pinned = libraryPlaylists.first(where: \.isFavoriteSongs) ?? model.library?.generatedFavorites
+        let playlists = libraryPlaylists.lazy.filter { !$0.isFavoriteSongs }.prefix(8).map(ShellEntry.playlist)
+        let albums = model.library?.recentlyAddedAlbums.prefix(8).map(ShellEntry.album) ?? []
+        let artists = model.library?.artists.prefix(8).map(ShellEntry.artist) ?? []
+        let sources: [[ShellEntry]] = [shows, albums, Array(playlists), artists]
+        var result: [ShellEntry] = pinned.map { [.playlist($0)] } ?? []
+        for index in 0..<8 {
+            for source in sources where index < source.count {
+                result.append(source[index])
+                if result.count == 8 { return result }
+            }
+        }
+        return result
+    }
+
+    private func quickGrid(_ entries: [ShellEntry], columns: Int) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+            ForEach(entries) { entry in QuickTile(entry: entry) }
+        }
+    }
+
+    private func resumeCard(_ episode: PodcastEpisode) -> some View {
+        Button { model.playEpisode(episode) } label: {
+            HStack(spacing: 10) {
+                PodcastArt(url: episode.artworkURL, seed: episode.id, size: 52)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(episode.title).fontWeight(.semibold).lineLimit(1)
+                    Text(episode.showTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    if episode.duration > 0 {
+                        ProgressView(value: min(1, episode.playhead / episode.duration)).progressViewStyle(.linear)
+                        let remaining = Int(ceil(max(0, episode.duration - episode.playhead) / 60))
+                        Text(L("Осталось \(remaining) мин", "\(remaining) min left")).font(.caption2).monospacedDigit()
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "play.fill").accessibilityHidden(true)
+            }.padding(9).frame(width: 260).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
+        }.buttonStyle(.plain).accessibilityLabel(L("Продолжить: \(episode.title)", "Resume \(episode.title)"))
+    }
+
+    @ViewBuilder private func shelf(_ title: String, tracks: [MusicTrack]) -> some View {
+        if !tracks.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(title: title, actionTitle: L("Все песни", "All songs")) { model.selectMusic(.songs) }
+                TrackList(tracks: tracks, showAlbum: false, contextTitle: title)
+            }
+        }
+    }
+}
+
+private struct QuickTile: View {
+    let entry: ShellEntry
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var player: PlaybackCoordinator
+    @State private var hovered = false
+
+    var body: some View {
+        let playing = entry.current(in: player) && player.snapshot?.isPlaying == true
+        Button { model.selectMusic(entry.destination) } label: {
+            HStack(spacing: 8) {
+                ShellCover(entry: entry, size: 56)
+                Text(entry.title).fontWeight(.semibold).lineLimit(2)
+                    .padding(.trailing, hovered ? 27 : 0)
                 Spacer(minLength: 4)
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 22)
-            .padding(.bottom, 28)
+            }.frame(maxWidth: .infinity, alignment: .leading).frame(height: 56)
+            .background(.primary.opacity(hovered ? 0.11 : 0.065), in: RoundedRectangle(cornerRadius: 6))
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private var header: some View {
-        MusicPageHeader(
-            "Медиатека",
-            subtitle: subtitle
-        ) {
-            HStack(spacing: 8) {
-                if model.library != nil {
-                    PillButton(title: "Играть", systemImage: "play.fill") {
-                        model.playAllSongs()
-                    }
-                    PillButton(title: "Перемешать", systemImage: "shuffle", filled: false) {
-                        model.playAllSongs(shuffle: true)
-                    }
-                }
-                PillButton(title: "Music", systemImage: "arrow.up.forward.app", filled: false) {
-                    model.openMusicApp()
-                }
-            }
+        .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            Button {
+                if entry.current(in: player) { model.togglePlayPause() } else { entry.play(model) }
+            } label: {
+                Image(systemName: playing ? "pause.fill" : "play.fill")
+                    .foregroundStyle(.white).frame(width: 26, height: 26)
+                    .background(Color.accentColor, in: Circle())
+            }.buttonStyle(.plain).padding(.trailing, 5).opacity(hovered ? 1 : 0)
+            .accessibilityLabel(playing ? L("Приостановить", "Pause") : L("Воспроизвести", "Play"))
         }
-    }
-
-    private var subtitle: String {
-        guard let library = model.library else {
-            if model.libraryStatus == .loading { return "Читаем медиатеку…" }
-            return "Fast Apple Music и подкасты"
-        }
-        return "\(RU.tracks(library.snapshot.tracks.count)) · \(RU.albums(library.albums.count)) · \(library.totalDuration.musicDurationText)"
-    }
-
-    @ViewBuilder
-    private var libraryPlaceholder: some View {
-        if model.libraryStatus == .loading {
-            VStack(spacing: 12) {
-                ProgressView()
-                    .controlSize(.large)
-                Text("Читаем медиатеку из Music…")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 60)
-        } else {
-            ConnectMusicCard()
-        }
-    }
-}
-
-private struct HeroAlbumCard: View {
-    let album: MusicAlbum
-    @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var artwork: ArtworkStore
-    @State private var image: NSImage?
-
-    var body: some View {
-        HStack(spacing: 22) {
-            ArtworkImage(image: image, seed: album.id, size: 172, cornerRadius: 14)
-                .shadow(color: .black.opacity(0.24), radius: 18, y: 8)
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("НЕДАВНО ДОБАВЛЕНО")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .tracking(0.9)
-                    .foregroundStyle(Theme.musicAccent)
-                Text(album.title)
-                    .font(.system(size: 27, weight: .bold))
-                    .lineLimit(2)
-                Text(album.artist)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Text(metadata)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                HStack(spacing: 8) {
-                    PillButton(title: "Играть", systemImage: "play.fill") {
-                        model.play(album: album)
-                    }
-                    PillButton(title: "Перемешать", systemImage: "shuffle", filled: false) {
-                        model.play(album: album, shuffle: true)
-                    }
-                    Button("Открыть альбом") {
-                        model.selectMusic(.album(album.id))
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                }
-                .padding(.top, 4)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(20)
-        .background {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(.regularMaterial)
-                LinearGradient(
-                    colors: [Theme.musicAccent.opacity(0.15), Color.clear],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            }
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
-        )
-        .task(id: "\(album.id)-\(artwork.revision)") {
-            image = await artwork.image(for: album)
-        }
-    }
-
-    private var metadata: String {
-        var parts: [String] = []
-        if album.year > 0 { parts.append(String(album.year)) }
-        parts.append(RU.tracks(album.trackCount))
-        parts.append(album.duration.musicDurationText)
-        return parts.joined(separator: " · ")
-    }
-}
-
-private struct ConnectMusicCard: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 14) {
-                Image(systemName: "music.note.house.fill")
-                    .font(.system(size: 30, weight: .medium))
-                    .foregroundStyle(Theme.musicAccent)
-                    .frame(width: 58, height: 58)
-                    .background(Theme.musicAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Подключите Music")
-                        .font(.system(size: 20, weight: .bold))
-                    Text("Cadence управляет Music.app — так Apple разрешает воспроизведение по подписке. Разрешение нужно один раз.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                step(1, "Нажмите «Подключить Music».")
-                step(2, "Разрешите Cadence управлять Music в системном запросе.")
-                step(3, "Медиатека и обложки появятся автоматически.")
-            }
-
-            HStack(spacing: 8) {
-                PillButton(title: "Подключить Music", systemImage: "link") {
-                    model.connectMusic()
-                }
-                PillButton(title: "Настройки автоматизации", systemImage: "gearshape", filled: false) {
-                    model.openAutomationSettings()
-                }
-                PillButton(title: "Открыть Music", systemImage: "arrow.up.forward.app", filled: false) {
-                    model.openMusicApp()
-                }
-            }
-
-            if let error = model.libraryError {
-                Text(error)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-        }
-        .padding(22)
-        .cardSurface(cornerRadius: 18)
-        .frame(maxWidth: 760, alignment: .leading)
-        .padding(.vertical, 8)
-    }
-
-    private func step(_ number: Int, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text("\(number)")
-                .font(.system(size: 10, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-                .frame(width: 18, height: 18)
-                .background(Theme.musicAccent, in: Circle())
-            Text(text)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-        }
+        .onHover { hovered = $0 }
+        .contextMenu { Button(L("Воспроизвести", "Play")) { entry.play(model) } }
     }
 }

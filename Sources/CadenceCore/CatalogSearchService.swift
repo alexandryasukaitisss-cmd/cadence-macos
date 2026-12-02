@@ -30,12 +30,30 @@ public final class CatalogSearchService: CatalogSearching {
         try await search(term: term, media: "music", entity: "album", limit: limit)
     }
 
+    public func lookupPodcast(collectionID: Int) async throws -> CatalogItem? {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "itunes.apple.com"
+        components.path = "/lookup"
+        components.queryItems = [
+            URLQueryItem(name: "id", value: String(collectionID)),
+            URLQueryItem(name: "entity", value: "podcast"),
+            URLQueryItem(name: "country", value: country),
+        ]
+        guard let url = components.url else { throw CatalogSearchError.invalidResponse }
+        return try await fetch(url).first { $0.kind == .podcast && $0.id == String(collectionID) }
+    }
+
     private func search(term: String, media: String, entity: String, limit: Int) async throws -> [CatalogItem] {
         let clampedLimit = min(max(limit, 1), Self.maximumLimit)
         guard let url = Self.makeURL(term: term, media: media, entity: entity, limit: clampedLimit, country: country) else {
             throw CatalogSearchError.invalidResponse
         }
 
+        return try await fetch(url)
+    }
+
+    private func fetch(_ url: URL) async throws -> [CatalogItem] {
         var request = URLRequest(url: url)
         request.timeoutInterval = 10
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -89,6 +107,7 @@ public final class CatalogSearchService: CatalogSearching {
         var artistName: String?
         var artworkUrl100: String?
         var artworkUrl600: String?
+        var feedUrl: String?
         var trackViewUrl: String?
         var collectionViewUrl: String?
         var previewUrl: String?
@@ -143,7 +162,8 @@ public final class CatalogSearchService: CatalogSearching {
                 viewURL: result.firstURL([result.collectionViewUrl, result.trackViewUrl]),
                 previewURL: nil,
                 releaseDate: result.releaseDate,
-                trackCount: result.trackCount
+                trackCount: result.trackCount,
+                feedURL: result.url(result.feedUrl)
             )
         default:
             guard result.wrapperType == "collection" else { return nil }

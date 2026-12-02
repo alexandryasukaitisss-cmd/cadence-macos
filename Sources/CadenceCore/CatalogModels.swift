@@ -16,6 +16,7 @@ public struct CatalogItem: Codable, Hashable, Identifiable, Sendable {
     public let viewURL: URL?
     public let previewURL: URL?
     public let releaseDate: Date?
+    public let feedURL: URL?
     public let trackCount: Int?
 
     public init(
@@ -28,7 +29,8 @@ public struct CatalogItem: Codable, Hashable, Identifiable, Sendable {
         viewURL: URL? = nil,
         previewURL: URL? = nil,
         releaseDate: Date? = nil,
-        trackCount: Int? = nil
+        trackCount: Int? = nil,
+        feedURL: URL? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -39,6 +41,7 @@ public struct CatalogItem: Codable, Hashable, Identifiable, Sendable {
         self.viewURL = viewURL
         self.previewURL = previewURL
         self.releaseDate = releaseDate
+        self.feedURL = feedURL
         self.trackCount = trackCount
     }
 

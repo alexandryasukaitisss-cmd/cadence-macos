@@ -10,6 +10,9 @@ enum DebugSupport {
         ProcessInfo.processInfo.environment
     }
 
+    static var fixtureDirectory: URL? { environment["CADENCE_FIXTURE_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) } }
+    static var initialDestination: String? { environment["CADENCE_INITIAL_DESTINATION"] }
+    static var showQueue: Bool { environment["CADENCE_SHOW_QUEUE"] == "1" }
     static var disableMusicAutomation: Bool { environment["CADENCE_DISABLE_MUSIC"] == "1" }
     static var skipOnboarding: Bool { environment["CADENCE_SKIP_ONBOARDING"] == "1" }
     static var disableArtwork: Bool { environment["CADENCE_DISABLE_ARTWORK"] == "1" }
@@ -74,6 +77,9 @@ enum DebugSupport {
         }
     }
 #else
+    static var fixtureDirectory: URL? { nil }
+    static var initialDestination: String? { nil }
+    static var showQueue: Bool { false }
     static var disableMusicAutomation: Bool { false }
     static var skipOnboarding: Bool { false }
     static var disableArtwork: Bool { false }

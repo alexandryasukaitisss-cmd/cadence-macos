@@ -138,7 +138,7 @@ struct CadenceCommands: Commands {
         }
 
         CommandMenu(L("Переход", "Navigate")) {
-            Button("Music") { model.selectSource(.music) }
+            Button(L("Главная", "Home")) { model.selectMusic(.home) }
                 .keyboardShortcut("1", modifiers: .command)
             Button(L("Подкасты", "Podcasts")) { model.selectSource(.podcasts) }
                 .keyboardShortcut("2", modifiers: .command)
@@ -147,13 +147,20 @@ struct CadenceCommands: Commands {
 
             Button(L("Поиск в медиатеке", "Search Library")) { model.focusSearch() }
                 .keyboardShortcut("f", modifiers: .command)
-            Button(L("Командная палитра", "Command Palette")) { model.togglePalette() }
+            Button(L("Искать в Cadence", "Search Cadence")) { model.focusSearch() }
                 .keyboardShortcut("k", modifiers: .command)
+            Button(L("Командная палитра", "Command Palette")) { model.togglePalette() }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+            Button(L("Назад", "Back")) { model.goBack() }
+                .keyboardShortcut("[", modifiers: .command).disabled(!model.canGoBack)
+            Button(L("Вперёд", "Forward")) { model.goForward() }
+                .keyboardShortcut("]", modifiers: .command).disabled(!model.canGoForward)
+            Button(L("Очередь", "Queue")) { model.showQueueDrawer.toggle() }
+                .keyboardShortcut("u", modifiers: .command)
 
             Divider()
 
             Button(L("Сторона А на N минут", "Side A for N Minutes")) {
-                model.selectSource(.music)
                 model.selectMusic(.sideA)
             }
             .keyboardShortcut("3", modifiers: .command)
@@ -167,7 +174,7 @@ struct CadenceCommands: Commands {
             Button(model.showSidebar ? L("Скрыть боковое меню", "Hide Sidebar") : L("Показать боковое меню", "Show Sidebar")) {
                 model.toggleSidebar()
             }
-            .keyboardShortcut("s", modifiers: [.command, .shift])
+            .keyboardShortcut("b", modifiers: .command)
 
             Button(L("Обновить медиатеку", "Refresh Library")) {
                 Task { await model.refreshLibrary() }
@@ -233,6 +240,7 @@ private struct MenuBarPanel: View {
                     } label: {
                         Image(systemName: "backward.fill")
                     }
+                    .accessibilityLabel(L("Предыдущий", "Previous"))
                     Button {
                         playback.toggle()
                     } label: {
@@ -241,11 +249,13 @@ private struct MenuBarPanel: View {
                             .background(snapshot.source.accent, in: Circle())
                             .foregroundStyle(.white)
                     }
+                    .accessibilityLabel(snapshot.isPlaying ? L("Пауза", "Pause") : L("Играть", "Play"))
                     Button {
                         playback.next()
                     } label: {
                         Image(systemName: "forward.fill")
                     }
+                    .accessibilityLabel(L("Следующий", "Next"))
                     Spacer()
                     Text("\(snapshot.position.musicDurationText) / \(snapshot.duration.musicDurationText)")
                         .font(.system(size: 9.5, design: .monospaced))

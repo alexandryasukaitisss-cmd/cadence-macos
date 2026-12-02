@@ -18,6 +18,7 @@ struct MusicPlaybackState: Equatable, Sendable {
     var shuffle: Bool
     var repeatMode: String
     var favorited: Bool
+    var stopped = false
     var albumArtist: String
 
     static let idle = MusicPlaybackState(
@@ -53,14 +54,14 @@ struct MusicPlaybackState: Equatable, Sendable {
     }
 }
 
-struct MusicScriptError: Error, Sendable {
+struct MusicScriptError: LocalizedError, Sendable {
     let code: Int
     let message: String
 
     var isNotAuthorized: Bool { code == -1743 }
     var isNotRunning: Bool { code == -600 }
 
-    var localizedDescription: String {
+    var errorDescription: String? {
         if isNotAuthorized {
             return "Нет доступа к Music. Разрешите управление в «Системные настройки → Конфиденциальность и безопасность → Автоматизация»."
         }
@@ -78,6 +79,7 @@ final class MusicScriptRunner {
     private var pollScript: NSAppleScript?
 
     private static let pollSource = """
+    if application "Music" is not running then error number -600
     tell application "Music"
       set isPlaying to (player state is playing)
       set isPaused to (player state is paused)
@@ -135,7 +137,7 @@ final class MusicScriptRunner {
         set fav to false
         set aa to ""
       end if
-      return {hasTrack, isPlaying, isPaused, nm, ar, al, dur, pos, pid, dbid, vol, shuf, rep, fav, aa}
+      return {hasTrack, isPlaying, isPaused, nm, ar, al, dur, pos, pid, dbid, vol, shuf, rep, fav, aa, (player state is stopped)}
     end tell
     """
 
@@ -220,13 +222,34 @@ final class MusicScriptRunner {
             shuffle: bool(12),
             repeatMode: text(13).lowercased(),
             favorited: bool(14),
+            stopped: bool(16),
             albumArtist: text(15)
         )
     }
 }
 
+/// Transport seam: queue ownership and source switching belong to the coordinator.
 @MainActor
-final class MusicController: ObservableObject {
+protocol MusicPlaybackBackend: AnyObject {
+    var onTrackEnded: ((UUID) -> Void)? { get set }
+    var onExternalIntervention: ((UUID) -> Void)? { get set }
+    func playTrack(_ track: MusicTrack, requestID: UUID) async throws
+    func pauseForHandoff() async throws
+    func releaseRequest()
+    func toggle()
+    func pause()
+    func next()
+    func previous()
+    func seek(to position: TimeInterval)
+    func setVolume(_ volume: Double)
+    func toggleFavorite()
+    func toggleShuffle()
+    func cycleRepeat()
+    func revealCurrentTrack()
+}
+
+@MainActor
+final class MusicController: ObservableObject, MusicPlaybackBackend {
     @Published private(set) var state: MusicPlaybackState = .idle
     @Published private(set) var permissionDenied = false
     @Published private(set) var lastError: String?
@@ -236,13 +259,23 @@ final class MusicController: ObservableObject {
 
     private let runner = MusicScriptRunner()
     private var timer: Timer?
-    private var isPolling = false
+    var onTrackEnded: ((UUID) -> Void)?
+    var onExternalIntervention: ((UUID) -> Void)?
+    var onPlaySequence: (([MusicTrack], Bool) -> Void)?
+    var libraryTrackIDs: [String: Int] = [:]
+    private var requested: (id: UUID, track: MusicTrack)?
+    private var generation = UUID()
+    private var boundary = MusicTrackBoundary()
+    private var requestedAt = ContinuousClock.now
+    private var launchedHiddenByCadence = false
+    private var userAllowedMusicWindow = false
+    private var launchWaiters: [(Bool) -> Void] = []
+    private var suppressedProcess: pid_t?
+    private var hideObservers: [NSObjectProtocol] = []
+    private var suppressionGeneration = UUID()
     private var pollInFlight = false
     private var started = false
     private var permissionBlockedUntil: Date?
-
-    /// Called when a multi-track selection falls back to a single track.
-    var onNotice: ((String) -> Void)?
 
     init() {
         state = .idle
@@ -250,6 +283,7 @@ final class MusicController: ObservableObject {
 
     deinit {
         timer?.invalidate()
+        for observer in hideObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     }
 
     func start() {
@@ -268,6 +302,13 @@ final class MusicController: ObservableObject {
     }
 
     /// Retries after the user grants Automation in System Settings.
+    func connectForPlayback(completion: @escaping (Bool) -> Void) {
+        ensureMusicRunning { [weak self] running in
+            if running { self?.requestAccess() }
+            completion(running)
+        }
+    }
+
     func requestAccess() {
         permissionDenied = false
         permissionBlockedUntil = nil
@@ -292,6 +333,7 @@ final class MusicController: ObservableObject {
         }
         guard !pollInFlight else { return }
         guard isMusicRunning else {
+            if let request = requested { releaseRequest(); onExternalIntervention?(request.id) }
             if state != .idle {
                 state = .idle
                 onStateChange?(state)
@@ -299,18 +341,36 @@ final class MusicController: ObservableObject {
             return
         }
         pollInFlight = true
+        let pollGeneration = generation
         runner.poll { [weak self] result in
             Task { @MainActor in
                 guard let self else { return }
                 self.pollInFlight = false
+                guard pollGeneration == self.generation else { return }
                 switch result {
-                case let .success(state):
+                case .success(var state):
+                    if let id = self.libraryTrackIDs[state.persistentID] { state.databaseID = id }
+                    let prior = self.state
                     self.permissionDenied = false
                     self.permissionBlockedUntil = nil
                     self.lastError = nil
                     let changed = state != self.state
                     self.state = state
-                    if changed {
+                    if let request = self.requested {
+                        let same = request.track.persistentID.isEmpty
+                            ? state.databaseID == request.track.id
+                            : state.persistentID == request.track.persistentID
+                        let visible = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music")
+                            .contains { $0.isActive && !$0.isHidden }
+                        if let event = self.boundary.poll(matches: same, hasTrack: state.hasTrack, playing: state.isPlaying,
+                            paused: state.isPaused, stopped: state.stopped, position: state.position, duration: state.duration,
+                            userActive: visible, startupExpired: self.requestedAt.duration(to: .now) > .seconds(3)) {
+                            self.releaseRequest()
+                            if event == .externalIntervention { self.onExternalIntervention?(request.id) }
+                            else { self.onTrackEnded?(request.id) }
+                        }
+                    }
+                    if changed || !prior.hasTrack {
                         self.onStateChange?(state)
                     }
                 case let .failure(error):
@@ -336,47 +396,61 @@ final class MusicController: ObservableObject {
 
     // MARK: - Playback commands
 
-    func play(track: MusicTrack) {
-        ensureMusicRunning { [weak self] running in
-            guard let self, running else { return }
-            self.run("""
-            tell application "Music"
-              play (\(self.trackSelector(track)))
-            end tell
-            """)
-            self.scheduleRefresh()
-        }
-    }
+    func play(track: MusicTrack) { play(queue: [track]) }
 
-    /// Cadence no longer writes to the user's Music playlists. A multi-track
-    /// selection starts with its first track; continuous album/shuffle playback
-    /// stays a Music.app feature.
     func play(queue tracks: [MusicTrack], shuffle: Bool? = nil) {
-        guard let first = tracks.first else { return }
-        onNotice?("Cadence играет первый трек. Альбом целиком и перемешивание — в Music.")
-        play(track: first)
+        onPlaySequence?(tracks, shuffle == true)
     }
 
-    func playLibrary(shuffle: Bool? = nil) {
-        ensureMusicRunning { [weak self] running in
-            guard let self, running else { return }
-            let shuffleLine: String
-            if let shuffle {
-                shuffleLine = "set shuffle enabled to \(shuffle ? "true" : "false")"
-            } else {
-                shuffleLine = ""
+    func releaseRequest() {
+        generation = UUID()
+        requested = nil
+    }
+
+    func playTrack(_ track: MusicTrack, requestID: UUID) async throws {
+        releaseRequest()
+        guard DebugSupport.fixtureDirectory == nil else { throw MusicLibraryError.musicNotRunning }
+        let token = generation
+        let running = await withCheckedContinuation { continuation in
+            ensureMusicRunning { continuation.resume(returning: $0) }
+        }
+        guard token == generation, !Task.isCancelled else { throw CancellationError() }
+        guard running else { throw MusicLibraryError.musicNotRunning }
+        // Do not pass "with once": on macOS Music.app it silently no-ops for cloud Apple Music tracks.
+        // MusicTrackBoundary + PlaybackCoordinator.pauseForHandoff() stop Music.app at track end.
+        try await command("tell application \"Music\" to play (\(trackSelector(track)))")
+        guard token == generation, !Task.isCancelled else { throw CancellationError() }
+        generation = UUID() // discard polls submitted before play completed
+        boundary = MusicTrackBoundary()
+        requestedAt = .now
+        requested = (requestID, track)
+        start()
+    }
+
+    func pauseForHandoff() async throws {
+        releaseRequest()
+        guard DebugSupport.fixtureDirectory == nil, isMusicRunning else { return }
+        try await command("""
+        if application "Music" is running then
+          tell application "Music" to pause
+        end if
+        """)
+    }
+
+    private func command(_ source: String) async throws {
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                runner.run(source) { continuation.resume(with: $0.mapError { $0 as Error }) }
             }
-            self.run("""
-            tell application "Music"
-              \(shuffleLine)
-              play library playlist 1
-            end tell
-            """)
-            self.scheduleRefresh()
+        } catch let error as MusicScriptError {
+            permissionDenied = error.isNotAuthorized
+            lastError = error.localizedDescription
+            throw error
         }
     }
 
     func reveal(track: MusicTrack) {
+        allowMusicWindow()
         ensureMusicRunning { [weak self] running in
             guard let self, running else { return }
             self.run("""
@@ -387,19 +461,6 @@ final class MusicController: ObservableObject {
               end try
             end tell
             """)
-        }
-    }
-
-    func play(playlistID: String) {
-        ensureMusicRunning { [weak self] running in
-            guard let self, running else { return }
-            let id = self.appleScriptLiteral(playlistID)
-            self.run("""
-            tell application "Music"
-              play (first user playlist whose persistent ID is "\(id)")
-            end tell
-            """)
-            self.scheduleRefresh()
         }
     }
 
@@ -539,6 +600,7 @@ final class MusicController: ObservableObject {
     }
 
     func revealCurrentTrack() {
+        allowMusicWindow()
         runner.run("""
         tell application "Music"
           activate
@@ -557,14 +619,55 @@ final class MusicController: ObservableObject {
         }
     }
 
+    func allowMusicWindow() {
+        userAllowedMusicWindow = true
+        stopSuppression()
+    }
+
+    private func stopSuppression() {
+        for observer in hideObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        hideObservers.removeAll()
+        launchedHiddenByCadence = false
+        suppressedProcess = nil
+        suppressionGeneration = UUID()
+    }
+
+    private func beginSuppression() {
+        stopSuppression()
+        launchedHiddenByCadence = true
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didUnhideApplicationNotification,
+                     NSWorkspace.didActivateApplicationNotification] {
+            hideObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, self.launchedHiddenByCadence, !self.userAllowedMusicWindow,
+                          let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                          app.bundleIdentifier == "com.apple.Music",
+                          self.suppressedProcess == nil || self.suppressedProcess == app.processIdentifier else { return }
+                    self.suppressedProcess = app.processIdentifier
+                    if !app.isHidden { app.hide() }
+                }
+            })
+        }
+    }
+
     private func ensureMusicRunning(completion: @escaping (Bool) -> Void) {
+        if !launchWaiters.isEmpty {
+            launchWaiters.append(completion)
+            return
+        }
         if isMusicRunning {
             completion(true)
             return
         }
+        launchWaiters.append(completion)
         let url = URL(fileURLWithPath: "/System/Applications/Music.app")
         let configuration = NSWorkspace.OpenConfiguration()
+        // An existing process took the early return: never attach suppression to it.
+        if !userAllowedMusicWindow { beginSuppression() }
+        let launchToken = suppressionGeneration
         configuration.activates = false
+        configuration.hides = !userAllowedMusicWindow
         configuration.addsToRecentItems = false
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [weak self] app, error in
             DispatchQueue.main.async {
@@ -572,14 +675,26 @@ final class MusicController: ObservableObject {
                     completion(false)
                     return
                 }
+                let waiters = self.launchWaiters
+                self.launchWaiters.removeAll()
                 if let error {
+                    self.stopSuppression()
                     self.lastError = error.localizedDescription
-                    completion(false)
+                    waiters.forEach { $0(false) }
                     return
                 }
                 self.permissionDenied = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    completion(app != nil)
+                if launchToken == self.suppressionGeneration, self.launchedHiddenByCadence {
+                    self.suppressedProcess = app?.processIdentifier
+                    if let app, !app.isHidden { app.hide() }
+                    // Launch suppression is bounded; a later Dock click belongs to the user.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                        guard self?.suppressionGeneration == launchToken else { return }
+                        self?.stopSuppression()
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    waiters.forEach { $0(app != nil) }
                 }
             }
         }

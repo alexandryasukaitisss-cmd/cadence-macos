@@ -170,8 +170,8 @@ private struct MusicSettingsView: View {
                 Text("Music.app")
             } footer: {
                 Text(L(
-                    "Cadence управляет Music через AppleScript. Доступ к медиатеке требует разрешения Automation; веб-каталог Apple Music в WKWebView не используется.",
-                    "Cadence controls Music via AppleScript. Library access requires Automation permission; no WKWebView Apple Music catalog is used."
+                    "Cadence управляет Music через AppleScript. Просмотр медиатеки не требует запуска Music; управление воспроизведением требует разрешения.",
+                    "Cadence controls Music via AppleScript. Browsing does not launch Music; playback control requires Automation permission."
                 ))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -202,25 +202,22 @@ private struct MusicSettingsView: View {
 }
 
 private struct PodcastSettingsView: View {
+    @EnvironmentObject private var model: AppModel
     var body: some View {
         Form {
             Section {
-                Button(L("Открыть Apple Podcasts", "Open Apple Podcasts")) {
-                    if let url = URL(string: "https://podcasts.apple.com/") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-                .controlSize(.small)
+                LabeledContent(L("Подписки", "Subscribed shows"), value: String(model.podcastSnapshot.shows.filter(\.isSubscribed).count))
+                    .monospacedDigit()
+                Button(L("Импорт из Apple Podcasts", "Import from Apple Podcasts")) { model.importApplePodcasts() }
+                Button(L("Обновить RSS", "Refresh RSS")) { model.refreshPodcasts() }
+                if let toast = model.toast { Text(toast.text).foregroundStyle(.secondary) }
             } header: {
-                Text("Apple Podcasts")
+                Text(L("Подкасты", "Podcasts"))
             } footer: {
-                Text(L(
-                    "Cadence не встраивает веб-плеер и не принимает данные аккаунта Apple. Кнопка открывает официальный каталог в браузере по умолчанию. Встроенный плеер и синхронизация подписок появятся после отдельной проверки сценария входа.",
-                    "Cadence does not embed a web player or collect Apple Account credentials. The button opens the official catalog in your default browser."
-                ))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text(L("Импорт читает медиатеку Apple Podcasts один раз и ничего в ней не меняет.",
+                       "Import reads your Apple Podcasts library once and never changes it."))
             }
+            .disabled(model.isUpdatingPodcasts)
         }
         .formStyle(.grouped)
     }
@@ -257,7 +254,7 @@ private struct AboutSettingsView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 aboutRow("music.note", L("Music играет через Music.app и AppleScript.", "Music plays via Music.app and AppleScript."))
-                aboutRow("mic.fill", L("Подкасты открываются в браузере, без встроенного входа.", "Podcasts open in your browser with no embedded login."))
+                aboutRow("mic.fill", L("Публичные подкасты играют в Cadence.", "Public podcasts play in Cadence."))
                 aboutRow("lock.shield", L("Без телеметрии и внешних серверов.", "No telemetry or external servers."))
                 aboutRow("bolt.fill", L("SwiftUI + AppKit. Без Electron.", "SwiftUI + AppKit. No Electron."))
             }

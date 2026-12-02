@@ -5,6 +5,7 @@ import Foundation
 import SwiftUI
 
 enum MusicDestination: Hashable {
+    case search, podcasts, podcastShow(String)
     case home
     case sideA
     case songs
@@ -14,6 +15,10 @@ enum MusicDestination: Hashable {
     case album(String)
     case artist(String)
     case playlist(String)
+}
+
+enum SidebarLibraryFilter: String, CaseIterable {
+    case all, playlists, albums, artists, podcasts
 }
 
 enum LibraryStatus: Equatable {
@@ -31,11 +36,21 @@ struct ToastMessage: Identifiable, Equatable {
 
 @MainActor
 final class AppModel: ObservableObject {
-    @Published var source: PlaybackSource = .music
+    @Published var showQueueDrawer = false
+    @Published var sidebarFilter: SidebarLibraryFilter = .all
+    @Published private(set) var podcastSnapshot = PodcastLibrarySnapshot()
+    @Published private(set) var isUpdatingPodcasts = false
+    private var backStack: [MusicDestination] = []
+    private var forwardStack: [MusicDestination] = []
+    var canGoBack: Bool { !backStack.isEmpty }
+    var canGoForward: Bool { !forwardStack.isEmpty }
+    private var catalogTask: Task<Void, Never>?
     @Published var musicDestination: MusicDestination = .home
     @Published var showSidebar = true
     @Published var isPalettePresented = false
-    @Published var searchText = ""
+    @Published var searchText = "" {
+        didSet { if searchText != oldValue { updateSearch() } }
+    }
     @Published var searchFocusToken = 0
     @Published var library: MusicLibraryIndex?
     @Published var libraryStatus: LibraryStatus = .idle
@@ -59,11 +74,12 @@ final class AppModel: ObservableObject {
     let artwork: ArtworkStore
     let catalog: CatalogSearchService
     let catalogCountry: String
-    let libraryService: AppleScriptMusicLibraryService
+    let libraryService: ITLibraryMusicLibraryService
     let cache: MusicLibraryCache
 
     private var miniPlayerWindow: MiniPlayerWindowController?
     private var didBootstrap = false
+    private var pendingExplicitRefresh = false
     private var cancellables = Set<AnyCancellable>()
     private var hasSeenOnboarding = false
 
@@ -74,18 +90,20 @@ final class AppModel: ObservableObject {
     }
 
     init() {
-        let cacheURL = Self.defaultCacheURL()
+        let fixture = DebugSupport.fixtureDirectory
+        let cacheURL = fixture?.appendingPathComponent("library.json") ?? Self.defaultCacheURL()
         let cache = MusicLibraryCache(url: cacheURL)
         self.cache = cache
-        self.libraryService = AppleScriptMusicLibraryService(cache: cache, launchMusicIfNeeded: false)
-        let artwork = ArtworkStore()
-        artwork.configure(service: AppleScriptMusicArtworkService())
+        self.libraryService = ITLibraryMusicLibraryService(cache: cache)
+        let artwork = ArtworkStore(directory: fixture?.appendingPathComponent("Artwork"))
+        artwork.configure(service: ITLibraryMusicArtworkService(library: libraryService))
+        artwork.allowServiceFetch = fixture == nil
         self.artwork = artwork
         let catalogCountry = Locale.current.region?.identifier.lowercased() ?? "us"
         self.catalogCountry = catalogCountry
         self.catalog = CatalogSearchService(country: catalogCountry)
         self.music = MusicController()
-        self.playback = PlaybackCoordinator(artwork: artwork)
+        self.playback = PlaybackCoordinator(artwork: artwork, store: NativePodcastStore(fileURL: fixture?.appendingPathComponent("podcasts.json") ?? NativePodcastStore.defaultURL))
         self.playback.connect(music: music)
 
         let defaults = UserDefaults.standard
@@ -95,15 +113,23 @@ final class AppModel: ObservableObject {
         self.wantsMusic = defaults.object(forKey: "wantsMusic") as? Bool ?? seen
         self.musicAccessGranted = defaults.object(forKey: "musicAccessGranted") as? Bool ?? false
 
+        playback.podcast.onProgressSaved = { [weak self] id, position, duration, played in
+            guard let self, let i = self.podcastSnapshot.episodes.firstIndex(where: { $0.id == id }) else { return }
+            self.podcastSnapshot.episodes[i].playhead = position
+            self.podcastSnapshot.episodes[i].duration = duration
+            self.podcastSnapshot.episodes[i].isPlayed = played
+        }
+        playback.onError = { [weak self] error in self?.showToast(error.localizedDescription) }
+        music.onPlaySequence = { [weak self] tracks, shuffle in
+            self?.playback.playSequence(tracks.map(CadenceQueueItem.Payload.music), shuffle: shuffle ? true : nil,
+                                        context: L("Музыка", "Music"))
+        }
         music.onStateChange = { [weak self] state in
             guard let self else { return }
-            if state.hasTrack {
+            if !self.music.permissionDenied {
                 self.markMusicGranted(true)
             }
             self.playback.ingestMusic(state)
-        }
-        music.onNotice = { [weak self] message in
-            Task { @MainActor in self?.showToast(message) }
         }
         music.$permissionDenied
             .sink { [weak self] denied in
@@ -130,6 +156,29 @@ final class AppModel: ObservableObject {
     func bootstrap() {
         guard !didBootstrap else { return }
         didBootstrap = true
+        showQueueDrawer = DebugSupport.showQueue
+        switch DebugSupport.initialDestination {
+        case "search": selectMusic(.search)
+        case "podcasts": selectMusic(.podcasts)
+        default: if DebugSupport.startWithPodcasts { selectMusic(.podcasts) }
+        }
+        Task {
+            do {
+                podcastSnapshot = try await playback.store.snapshot()
+                // Opt-in screenshot fixtures never request external audio or start Music.
+                if let fixture = DebugSupport.fixtureDirectory, DebugSupport.autoplayPodcast,
+                   let episode = podcastSnapshot.episodes.first(where: { episode in
+                       guard let file = episode.localFileURL, file.isFileURL, !episode.isSubscriberOnly else { return false }
+                       return file.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL.path ==
+                           fixture.resolvingSymlinksInPath().standardizedFileURL.path &&
+                           FileManager.default.isReadableFile(atPath: file.path)
+                   }) {
+                    playEpisode(episode)
+                    if let track = library?.songs.first { enqueueTrack(track) }
+                    enqueueEpisode(episode)
+                }
+            } catch { showPodcastError(error) }
+        }
         DebugSupport.log("AppModel.bootstrap cache=\(cache.read() != nil)")
 
         if let cached = cache.read() {
@@ -141,14 +190,10 @@ final class AppModel: ObservableObject {
         }
         if !hasSeenOnboarding {
             showOnboarding = true
-        } else if wantsMusic, musicAccessGranted, !DebugSupport.disableMusicAutomation {
+        } else if wantsMusic, musicAccessGranted, !DebugSupport.disableMusicAutomation, DebugSupport.fixtureDirectory == nil {
             music.start()
-            // Opening Cadence must not launch Music. Refresh the library only
-            // if Music is already running; otherwise the cache is enough.
-            if musicIsRunning {
-                Task { await refreshLibrary(launchMusic: false) }
-            }
         }
+        if DebugSupport.fixtureDirectory == nil { Task { await refreshLibrary(launchMusic: false) } }
 
         if DebugSupport.showPaletteAtLaunch {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -189,9 +234,11 @@ final class AppModel: ObservableObject {
     func connectMusic() {
         wantsMusic = true
         persistMusicState()
-        // Explicit setup may launch Music; polling starts only after a
-        // successful library load, not before the Automation answer.
-        Task { await refreshLibrary(launchMusic: true) }
+        // An explicit connection may launch Music. Wait before offering script fallback.
+        music.connectForPlayback { [weak self] running in
+            guard running else { return }
+            Task { await self?.refreshLibrary(launchMusic: true) }
+        }
     }
 
     private func persistMusicState() {
@@ -208,22 +255,23 @@ final class AppModel: ObservableObject {
     }
 
     func refreshLibrary(launchMusic: Bool = false) async {
-        guard !isRefreshingLibrary else { return }
+        guard !isRefreshingLibrary else {
+            if launchMusic { pendingExplicitRefresh = true }
+            return
+        }
         isRefreshingLibrary = true
         libraryError = nil
         if library == nil {
             libraryStatus = .loading
         }
         do {
-            let result = try await libraryService.loadLibrary(launchMusicIfNeeded: launchMusic)
-            apply(snapshot: result.snapshot, stale: result.isStale, warning: result.warning)
-            // A stale cache can come from a library-script failure, not from
-            // denied Automation. Only the live AppleScript poll is authoritative
-            // for access; stale data must not stop that poll or revoke the flag.
-            if !result.isStale {
-                markMusicGranted(true)
-                music.start()
+            let result = try await libraryService.loadLibrary(allowAppleScriptFallback: launchMusic)
+            if await libraryService.usingScriptSnapshot {
+                artwork.configure(service: AppleScriptMusicArtworkService(), requiresRunningMusic: true)
+            } else {
+                artwork.configure(service: ITLibraryMusicArtworkService(library: libraryService))
             }
+            apply(snapshot: result.snapshot, stale: result.isStale, warning: result.warning)
         } catch {
             libraryError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             if case MusicLibraryError.notAuthorized = error {
@@ -235,17 +283,23 @@ final class AppModel: ObservableObject {
             }
         }
         isRefreshingLibrary = false
+        if pendingExplicitRefresh {
+            pendingExplicitRefresh = false
+            await refreshLibrary(launchMusic: true)
+        }
     }
 
     private func apply(snapshot: MusicLibrarySnapshot, stale: Bool, warning: String?) {
-        artwork.allowServiceFetch = !stale
+        music.libraryTrackIDs = Dictionary(snapshot.tracks.filter { !$0.persistentID.isEmpty }
+            .map { ($0.persistentID, $0.id) }, uniquingKeysWith: { first, _ in first })
+        artwork.allowServiceFetch = DebugSupport.fixtureDirectory == nil
         let index = MusicLibraryIndex(snapshot: snapshot)
         library = index
         lastLibraryRefresh = snapshot.fetchedAt
         libraryWarning = warning
         libraryError = nil
         libraryStatus = stale ? .stale : .ready
-        if let playlistID = currentPlaylistID, index.userPlaylists.contains(where: { $0.id == playlistID }) == false {
+        if let playlistID = currentPlaylistID, index.userPlaylists.contains(where: { $0.id == playlistID }) == false, index.generatedFavorites?.id != playlistID {
             musicDestination = .playlists
         }
     }
@@ -257,7 +311,7 @@ final class AppModel: ObservableObject {
 
     var selectedPlaylist: MusicPlaylist? {
         guard let id = currentPlaylistID else { return nil }
-        return library?.userPlaylists.first { $0.id == id }
+        return library?.userPlaylists.first { $0.id == id } ?? (library?.generatedFavorites?.id == id ? library?.generatedFavorites : nil)
     }
 
     var selectedAlbum: MusicAlbum? {
@@ -274,33 +328,34 @@ final class AppModel: ObservableObject {
         return nil
     }
 
-    func selectSource(_ newSource: PlaybackSource) {
-        guard source != newSource else { return }
-        source = newSource
+    func selectSource(_ source: PlaybackSource) {
+        selectMusic(source == .music ? .home : .podcasts)
     }
 
     func selectMusic(_ destination: MusicDestination) {
-        guard source != .music
-            || musicDestination != destination
-            || !searchText.isEmpty
-            || showCatalog else { return }
-        source = .music
+        guard destination != musicDestination else { return }
+        backStack.append(musicDestination)
+        forwardStack.removeAll()
         musicDestination = destination
-        searchText = ""
-        showCatalog = false
     }
 
-    func goBackInMusic() {
-        switch musicDestination {
-        case .album: musicDestination = .albums
-        case .artist: musicDestination = .artists
-        case .playlist: musicDestination = .playlists
-        default: break
-        }
+    func goBack() {
+        guard let destination = backStack.popLast() else { return }
+        forwardStack.append(musicDestination)
+        musicDestination = destination
     }
+
+    func goForward() {
+        guard let destination = forwardStack.popLast() else { return }
+        backStack.append(musicDestination)
+        musicDestination = destination
+    }
+
+    func goBackInMusic() { goBack() }
 
     func focusSearch() {
-        selectSource(.music)
+        closePalette()
+        selectMusic(.search)
         searchFocusToken += 1
     }
 
@@ -315,52 +370,46 @@ final class AppModel: ObservableObject {
     }
 
     func play(track: MusicTrack) {
-        selectSource(.music)
         prepareMusicUse()
         music.play(track: track)
     }
 
-    func play(tracks: [MusicTrack], shuffle: Bool? = nil) {
+    func play(tracks: [MusicTrack], shuffle: Bool? = nil, context: String? = nil) {
         guard !tracks.isEmpty else { return }
-        selectSource(.music)
         prepareMusicUse()
-        music.play(queue: tracks, shuffle: shuffle)
+        playback.playSequence(tracks.map(CadenceQueueItem.Payload.music), shuffle: shuffle, context: context ?? L("Музыка", "Music"))
     }
 
     func play(album: MusicAlbum, shuffle: Bool = false) {
         prepareMusicUse()
-        music.play(queue: album.tracks, shuffle: shuffle)
-        selectSource(.music)
+        playback.playSequence(album.tracks.map(CadenceQueueItem.Payload.music), shuffle: shuffle,
+                              context: album.title)
     }
 
     func playAllSongs(shuffle: Bool = false) {
-        selectSource(.music)
         prepareMusicUse()
-        music.playLibrary(shuffle: shuffle)
+        music.play(queue: library?.songs ?? [], shuffle: shuffle)
     }
 
     func play(playlist: MusicPlaylist) {
-        selectSource(.music)
         prepareMusicUse()
-        guard !playlist.persistentID.isEmpty else {
-            showToast("Обновите медиатеку: у плейлиста нет постоянного ID.")
-            Task { await refreshLibrary(launchMusic: musicIsRunning) }
-            return
-        }
-        music.play(playlistID: playlist.persistentID)
+        playback.playSequence((library?.tracks(in: playlist) ?? []).map(CadenceQueueItem.Payload.music),
+                              context: playlist.name)
     }
 
     func togglePlayPause() {
+        if playback.queue.current == nil, !playback.queue.upNext.isEmpty { playback.next(); return }
         if playback.activeSource == .music {
-            guard musicAccessGranted else { showToast("Сначала подключите Music."); return }
+            guard musicAccessGranted else { showToast(L("Сначала подключите Music.", "Connect Music first.")); return }
             music.start()
         }
         playback.toggle()
     }
 
     func nextTrack() {
+        if !playback.queue.upNext.isEmpty { playback.next(); return }
         if playback.activeSource == .music {
-            guard musicAccessGranted else { showToast("Сначала подключите Music."); return }
+            guard musicAccessGranted else { showToast(L("Сначала подключите Music.", "Connect Music first.")); return }
             music.start()
         }
         playback.next()
@@ -368,7 +417,7 @@ final class AppModel: ObservableObject {
 
     func previousTrack() {
         if playback.activeSource == .music {
-            guard musicAccessGranted else { showToast("Сначала подключите Music."); return }
+            guard musicAccessGranted else { showToast(L("Сначала подключите Music.", "Connect Music first.")); return }
             music.start()
         }
         playback.previous()
@@ -403,6 +452,7 @@ final class AppModel: ObservableObject {
     }
 
     func openMusicApp() {
+        music.allowMusicWindow()
         let url = URL(fileURLWithPath: "/System/Applications/Music.app")
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
@@ -421,13 +471,14 @@ final class AppModel: ObservableObject {
     }
 
     func reveal(track: MusicTrack) {
-        guard musicAccessGranted else { showToast("Сначала подключите Music."); return }
+        guard musicAccessGranted else { showToast(L("Сначала подключите Music.", "Connect Music first.")); return }
         music.start()
         music.reveal(track: track)
     }
 
     func openCatalogItem(_ item: CatalogItem) {
         guard let viewURL = item.viewURL else { return }
+        music.allowMusicWindow()
         let musicURL = URL(fileURLWithPath: "/System/Applications/Music.app")
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
@@ -440,38 +491,136 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func searchAppleMusic() {
+    private func updateSearch() {
+        catalogTask?.cancel()
         let term = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty, !isCatalogLoading else { return }
-        isCatalogLoading = true
+        catalogItems = []
         catalogError = nil
-        showCatalog = true
         catalogQuery = term
-        Task {
+        showCatalog = !term.isEmpty
+        isCatalogLoading = !term.isEmpty
+        guard !term.isEmpty else { return }
+        selectMusic(.search)
+        catalogTask = Task {
             do {
-                let items = try await catalog.searchMusic(term: term, limit: 15)
+                try await Task.sleep(for: .milliseconds(350))
+                async let songs = catalog.searchMusic(term: term, limit: 12)
+                async let shows = catalog.searchPodcasts(term: term, limit: 8)
+                let items = try await songs + shows
+                try Task.checkCancellation()
                 catalogItems = items
             } catch {
-                catalogError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                catalogItems = []
+                guard !Task.isCancelled else { return }
+                catalogError = L("Каталог Apple недоступен. Проверьте подключение.", "Apple Catalog is unavailable. Check your connection.")
             }
             isCatalogLoading = false
         }
     }
 
-    func clearCatalogSearch() {
-        showCatalog = false
-        catalogQuery = nil
-        catalogItems = []
-        catalogError = nil
+    private func podcastAction(_ operation: @escaping (NativePodcastStore) async throws -> Void,
+                               completion: (() -> Void)? = nil) {
+        guard !isUpdatingPodcasts else {
+            showToast(L("Дождитесь завершения операции с подкастами.", "Wait for the current podcast action to finish.")); return
+        }
+        isUpdatingPodcasts = true
+        Task {
+            defer { isUpdatingPodcasts = false }
+            do {
+                try await operation(playback.store)
+                podcastSnapshot = try await playback.store.snapshot()
+                completion?()
+            } catch { showPodcastError(error) }
+        }
     }
 
-    func openPodcastSearch(_ query: String) {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty,
-              let encoded = term.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://podcasts.apple.com/search?term=\(encoded)") else { return }
-        NSWorkspace.shared.open(url)
+    private func showPodcastError(_ error: Error) {
+        if let failure = error as? ApplePodcastsSQLiteImporter.ImportError, failure == .missingFile {
+            showToast(L("Медиатека Apple Podcasts не найдена на этом Mac.", "No Apple Podcasts library was found on this Mac."))
+        } else {
+            showToast(L("Не удалось обновить подкасты: ", "Could not update podcasts: ") + error.localizedDescription)
+        }
+    }
+
+    func refreshPodcasts() {
+        var failed = 0
+        podcastAction({ store in failed = try await store.refresh().count }) {
+            self.showToast(failed == 0 ? L("Подкасты обновлены.", "Podcasts refreshed.") :
+                L("Не обновлено RSS-лент: \(failed).", "Feeds that could not refresh: \(failed)."))
+        }
+    }
+
+    func refreshPodcast(showID: String) {
+        guard let show = podcastSnapshot.shows.first(where: { $0.id == showID && $0.isSubscribed }),
+              let url = show.feedURL else { return }
+        podcastAction({ try await $0.subscribe(feedURL: url) }) {
+            self.showToast(L("Подкаст обновлён.", "Show refreshed."))
+        }
+    }
+
+    func importApplePodcasts() {
+        var added: [PodcastEpisode] = []
+        var showCount = 0
+        podcastAction({ store in
+            let before = try await store.snapshot()
+            try await store.importApplePodcasts()
+            let after = try await store.snapshot()
+            let known = Set(before.episodes.map(\.id))
+            added = after.episodes.filter { !known.contains($0.id) }
+            showCount = after.shows.count - before.shows.count
+        }) {
+            let paid = added.filter(\.isSubscriberOnly).count
+            self.showToast(added.isEmpty && showCount == 0 ? L("Нет новых подкастов для импорта.", "No new podcasts to import.") :
+                L("Добавлено шоу: \(showCount). Выпуски: \(added.count-paid) публичных, \(paid) только в Apple Podcasts.",
+                  "Added \(showCount) shows. Episodes: \(added.count-paid) public, \(paid) Apple Podcasts only."))
+        }
+    }
+
+    func subscribePodcast(feedURL: URL) {
+        podcastAction({ try await $0.subscribe(feedURL: feedURL) }) {
+            if let show = self.podcastSnapshot.shows.first(where: { $0.feedURL == feedURL }) {
+                self.selectMusic(.podcastShow(show.id))
+            }
+        }
+    }
+
+    func subscribePodcast(catalogItem: CatalogItem) {
+        podcastAction({ try await $0.subscribe(catalogItem) }) {
+            if let show = self.podcastSnapshot.shows.first(where: {
+                ($0.storeCollectionID.map(String.init) == catalogItem.id) || ($0.feedURL != nil && $0.feedURL == catalogItem.feedURL)
+            }) { self.selectMusic(.podcastShow(show.id)) }
+        }
+    }
+
+    func unsubscribePodcast(showID: String) { podcastAction { try await $0.unsubscribe(showID: showID) } }
+    func togglePinPodcast(showID: String) {
+        guard let show = podcastSnapshot.shows.first(where: { $0.id == showID }) else { return }
+        podcastAction { try await $0.setPinned(!show.isPinned, showID: showID) }
+    }
+    func markEpisodePlayed(_ episode: PodcastEpisode, isPlayed: Bool) {
+        guard !isUpdatingPodcasts else { return }
+        playback.suspendForProgressEdit(episodeID: episode.id, position: isPlayed ? episode.duration : 0)
+        podcastAction { store in
+            try await self.playback.podcast.flushProgress()
+            try await store.updateProgress(episodeID: episode.id, position: isPlayed ? episode.duration : 0,
+                                           duration: episode.duration, isPlayed: isPlayed)
+        }
+    }
+    func playEpisode(_ episode: PodcastEpisode) {
+        guard !episode.isSubscriberOnly else { return }
+        playback.playNow(.podcast(episode), context: episode.showTitle)
+    }
+    func playEpisodeNext(_ episode: PodcastEpisode) {
+        if !episode.isSubscriberOnly { playback.playNext(.podcast(episode)) }
+    }
+    func enqueueEpisode(_ episode: PodcastEpisode) {
+        if !episode.isSubscriberOnly { playback.enqueue(.podcast(episode)) }
+    }
+    func playTrackNext(_ track: MusicTrack) { playback.playNext(.music(track)) }
+    func enqueueTrack(_ track: MusicTrack) { playback.enqueue(.music(track)) }
+    func interruptWithTrack(_ track: MusicTrack) {
+        prepareMusicUse()
+        if playback.activeSource == .podcasts { playback.playInterruptingAndReturn(.music(track)) }
+        else { play(track: track) }
     }
 
     func showToast(_ text: String) {

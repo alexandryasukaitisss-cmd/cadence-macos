@@ -190,7 +190,7 @@ struct SideAView: View {
                 ) {
                     activeDepartureDate = Date().addingTimeInterval(TimeInterval(targetMinutes * 60))
                     playedTrackIDs = []
-                    model.play(tracks: plan.tracks, shuffle: false)
+                    model.play(tracks: plan.tracks, shuffle: false, context: L("Сторона А", "Side A"))
                 }
             }
         }
@@ -245,7 +245,7 @@ struct SideAView: View {
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) {
                     let remaining = Array(plan.tracks.dropFirst(index))
-                    model.play(tracks: remaining, shuffle: false)
+                    model.play(tracks: remaining, shuffle: false, context: L("Сторона А", "Side A"))
                 }
                 if index + 1 < plan.tracks.count {
                     Divider().padding(.leading, 48)

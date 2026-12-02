@@ -8,10 +8,8 @@ import UniformTypeIdentifiers
 @MainActor
 final class ArtworkStore: ObservableObject {
     private var service: MusicArtworkProviding?
-    /// AppleScript artwork is only requested after Music access has been
-    /// granted by a successful library load. Before that, the app shows the
-    /// on-disk cache or a placeholder instead of triggering a system prompt
-    /// just to paint a grid.
+    private var requiresRunningMusic = false
+    private var serviceGeneration = UUID()
     @Published private(set) var revision = 0
     var allowServiceFetch = false {
         didSet {
@@ -26,10 +24,12 @@ final class ArtworkStore: ObservableObject {
     private var inFlight: [String: Task<NSImage?, Never>] = [:]
     private let session: URLSession
 
-    init() {
+    private var remoteLoads: [URL: Task<NSImage?, Never>] = [:]
+
+    init(directory: URL? = nil) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        diskDirectory = support
+        diskDirectory = directory ?? support
             .appendingPathComponent("Cadence", isDirectory: true)
             .appendingPathComponent("Artwork", isDirectory: true)
         try? FileManager.default.createDirectory(at: diskDirectory, withIntermediateDirectories: true)
@@ -42,7 +42,12 @@ final class ArtworkStore: ObservableObject {
         session = URLSession(configuration: configuration)
     }
 
-    func configure(service: MusicArtworkProviding) {
+    func configure(service: MusicArtworkProviding, requiresRunningMusic: Bool = false) {
+        self.requiresRunningMusic = requiresRunningMusic
+        serviceGeneration = UUID()
+        for task in inFlight.values { task.cancel() }
+        inFlight.removeAll()
+        revision += 1
         self.service = service
     }
 
@@ -62,12 +67,14 @@ final class ArtworkStore: ObservableObject {
             return await task.value
         }
 
+        let generation = serviceGeneration
         let task = Task<NSImage?, Never> { [weak self] in
             guard let self else { return nil }
             return await self.loadAlbumImage(key: key, trackID: trackID)
         }
         inFlight[key] = task
         let image = await task.value
+        guard generation == serviceGeneration else { return nil }
         inFlight[key] = nil
         if let image {
             memory.setObject(image, forKey: key as NSString, cost: 600 * 600 * 4)
@@ -82,7 +89,8 @@ final class ArtworkStore: ObservableObject {
         }
         if DebugSupport.disableArtwork { return nil }
         guard allowServiceFetch, let service, let trackID else { return nil }
-        guard let raw = try? await service.artworkData(for: trackID), !raw.isEmpty else {
+        if requiresRunningMusic, NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty { return nil }
+        guard !Task.isCancelled, let raw = try? await service.artworkData(for: trackID), !raw.isEmpty, !Task.isCancelled else {
             return nil
         }
         let jpeg = await Task.detached(priority: .utility) {
@@ -95,21 +103,29 @@ final class ArtworkStore: ObservableObject {
         return image
     }
 
+    func cachedRemoteImage(url: URL?) -> NSImage? {
+        url.flatMap { remoteMemory.object(forKey: $0.absoluteString as NSString) }
+    }
+
     func remoteImage(url: URL?) async -> NSImage? {
-        guard !DebugSupport.disableRemoteArtwork, let url else { return nil }
-        let key = url.absoluteString
-        if let cached = remoteMemory.object(forKey: key as NSString) {
-            return cached
+        guard let url, ["https", "http"].contains(url.scheme?.lowercased()) else { return nil }
+        if let cached = cachedRemoteImage(url: url) { return cached }
+        if let task = remoteLoads[url] { return await task.value }
+        let file = diskDirectory.appendingPathComponent(Self.fileName(for: "remote:" + url.absoluteString))
+        let task = Task<NSImage?, Never> { [session] in
+            if let data = try? Data(contentsOf: file), let image = NSImage(data: data) { return image }
+            guard !DebugSupport.disableRemoteArtwork,
+                  let (data, response) = try? await session.data(from: url),
+                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            let jpeg = await Task.detached(priority: .utility) { Self.downscaledJPEG(from: data, maxPixel: 900) }.value
+            guard !Task.isCancelled, let jpeg, let cover = NSImage(data: jpeg) else { return nil }
+            try? jpeg.write(to: file, options: .atomic)
+            return cover
         }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 15
-        guard let (data, response) = try? await session.data(for: request),
-              let http = response as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode),
-              let image = NSImage(data: data) else {
-            return nil
-        }
-        remoteMemory.setObject(image, forKey: key as NSString, cost: 320 * 320 * 4)
+        remoteLoads[url] = task
+        let image = await task.value
+        remoteLoads[url] = nil
+        if let image { remoteMemory.setObject(image, forKey: url.absoluteString as NSString) }
         return image
     }
 

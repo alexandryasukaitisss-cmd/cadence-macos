@@ -76,6 +76,7 @@ final class CatalogSearchServiceTests: XCTestCase {
                   "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/daily-100x100bb.jpg",
                   "collectionViewUrl": "https://podcasts.apple.com/podcast/the-daily/id120034348",
                   "releaseDate": "2026-01-05T05:00:00Z",
+                  "feedUrl": "https://example.test/daily.xml",
                   "trackCount": 999
                 },
                 {
@@ -116,9 +117,7 @@ final class CatalogSearchServiceTests: XCTestCase {
         }
 
         func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-            lock.lock()
-            capturedRequests.append(request)
-            lock.unlock()
+            lock.withLock { capturedRequests.append(request) }
 
             let entity = request.url.flatMap { url in
                 URLComponents(url: url, resolvingAgainstBaseURL: false)?
@@ -205,13 +204,29 @@ final class CatalogSearchServiceTests: XCTestCase {
         XCTAssertNil(daily.previewURL)
         XCTAssertEqual(daily.releaseDate, isoDate("2026-01-05T05:00:00Z"))
         XCTAssertEqual(daily.trackCount, 999)
+        XCTAssertEqual(daily.feedURL?.absoluteString, "https://example.test/daily.xml")
 
         // The minimal entry falls back to artworkUrl100 and trackViewUrl.
         let minimal = try XCTUnwrap(items.first { $0.title == "Minimal Cast" })
         XCTAssertEqual(minimal.artworkURL?.absoluteString, "https://is1-ssl.mzstatic.com/image/thumb/minimal-100x100bb.jpg")
         XCTAssertEqual(minimal.viewURL?.absoluteString, "https://podcasts.apple.com/podcast/minimal/id998877")
+        XCTAssertNil(minimal.feedURL)
         XCTAssertNil(minimal.releaseDate)
         XCTAssertNil(minimal.trackCount)
+    }
+
+    func testPodcastLookupUsesCollectionID() async throws {
+        let (service, loader) = try makeService(dataByEntity: ["podcast": podcastFixture])
+        let item = try await service.lookupPodcast(collectionID: 120034348)
+        XCTAssertEqual(item?.feedURL?.absoluteString, "https://example.test/daily.xml")
+        let request = try XCTUnwrap(loader.requests.first)
+        XCTAssertEqual(request.url?.path, "/lookup")
+        XCTAssertEqual(try queryValues(of: request)["id"], "120034348")
+    }
+
+    func testOldCatalogItemsDecodeWithoutFeedURL() throws {
+        let data = Data(#"{"id":"1","kind":"podcast","title":"Show","artist":"Host"}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(CatalogItem.self, from: data).feedURL)
     }
 
     func testSearchAlbumsMapsAlbumFields() async throws {

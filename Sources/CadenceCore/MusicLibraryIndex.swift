@@ -119,7 +119,10 @@ public struct MusicLibraryIndex: Sendable {
         }
 
         let playlists = snapshot.playlists
-            .filter { !$0.isFolder && !$0.isLibrary && !$0.isMusic && $0.trackCount > 0 }
+            .filter { playlist in
+                let excluded = ["library", "music", "movies", "tv shows", "podcasts", "audiobooks", "music videos"]
+                return !playlist.isFolder && (playlist.isFavoriteSongs || !excluded.contains(playlist.specialKind.lowercased()))
+            }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
 
         let tracksByID = Dictionary(
